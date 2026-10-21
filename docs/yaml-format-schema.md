@@ -58,6 +58,47 @@ est refusée à l'import (400). Une liste vide signifie « aucune condition auto
 | `type`                 | enum         | `START`, `TASK` ou `END`                                     |
 | `requiredDataOnValidate` | list[string] | Données obligatoires à toute action positive sur l'étape (absente, nulle ou blanche = 400 ; jamais contrôlé sur `REJETER`) |
 | `owners`               | list[string] | Rôles responsables de l'étape : boîte de réception **et** droit d'agir (`/start`, `/transition`). Absent = étape sans action possible (refus par défaut). Le rôle réservé `ADMIN` y est **interdit** (un administrateur n'est pas validateur) ; mappings métier à confirmer au §14 |
+| `scope`                | objet        | (facultatif) Périmètre de traitement de l'étape, voir ci-dessous. **Versionné mais non appliqué au filtrage des dossiers par le moteur actuel** |
+
+### Bloc `scope` d'une étape (facultatif)
+
+Décrit la direction/bureau destinataire de l'étape. Le bloc est reconnu, validé,
+persisté (`workflow_step.scope_config`) et inclus dans l'empreinte d'import ; il est
+restitué par `GET /api/workflows/{key}`. **Le moteur ne l'utilise pas encore pour
+filtrer la boîte de réception** : la configuration est disponible pour une évolution
+ultérieure, sans effet sur les règles d'accès actuelles.
+
+| Champ                  | Type   | Règle                                                                 |
+|------------------------|--------|------------------------------------------------------------------------|
+| `mode`                 | enum   | `INHERITED`, `STATIC` ou `PAYLOAD_DYNAMIC` (casse et espaces normalisés) |
+| `direction`            | string | `STATIC` uniquement, **obligatoire** ; code de direction ≤ 128 caractères |
+| `bureau`               | string | `STATIC` uniquement, facultatif ; code de bureau ≤ 128 caractères      |
+| `direction_expression` | string | `PAYLOAD_DYNAMIC` uniquement, **obligatoire** ; expression SpEL (même liste blanche que les transitions) |
+| `bureau_expression`    | string | `PAYLOAD_DYNAMIC` uniquement, facultatif ; expression SpEL             |
+
+Contraintes :
+
+- `INHERITED` refuse tout autre champ (bloc réduit à `{ mode: "INHERITED" }`) ;
+- `STATIC` refuse les expressions et exige `direction` non vide ;
+- `PAYLOAD_DYNAMIC` refuse `direction`/`bureau` et exige `direction_expression` ;
+- un mode inconnu, un champ inconnu ou une expression invalide = 400 à l'import.
+
+```yaml
+scope:
+  mode: "PAYLOAD_DYNAMIC"
+  direction_expression: "#variables['directionDestinataire']"
+  bureau_expression: "#variables['bureauDestinataire']"
+```
+
+```yaml
+scope:
+  mode: "STATIC"
+  direction: "DGFP"
+  bureau: "BUREAU_ACTES"
+```
+
+L'absence de bloc équivaut à un périmètre hérité (`INHERITED`) ; un bloc
+`mode: "INHERITED"` explicite est conservé tel quel (utile pour documenter un choix).
 
 ## Bloc `transitions`
 
@@ -68,6 +109,26 @@ est refusée à l'import (400). Une liste vide signifie « aucune condition auto
 | `target`    | string | Étape déclarée, ou cible virtuelle : `INITIATEUR` (étape d'initiation via l'historique), `ETAPE_PRECEDENTE` (dernière étape traversée), `RESPONSABLE_TRAITEMENT` (étape où le traitement a été fait, mémorisée par la transition `setsHandler`, voir ci-dessous) |
 | `condition` | string | Expression SpEL **facultative** ; absente = transition inconditionnelle (repli évalué en dernier) |
 | `setsHandler` | bool | (facultatif) **Marqueur de traitement** : au franchissement de cette transition, le moteur mémorise l'acteur (`handler_actor_id`) et l'étape d'origine (`handler_step_key`) sur le dossier. Cible de la reprise `RESPONSABLE_TRAITEMENT` (traitement délégué **ou** direct). **Obligatoire** (au moins une transition marquée) si une transition utilise la cible `RESPONSABLE_TRAITEMENT` (sinon 400) ; plusieurs transitions marquées sont autorisées (délégation et traitement direct) |
+| `ui`        | objet | (facultatif) Présentation du bouton et règles de saisie associées, voir ci-dessous |
+
+### Bloc `ui` d'une transition (facultatif)
+
+Décrit le bouton affiché pour l'action et les règles de saisie qui l'accompagnent.
+Absent = libellé déduit de l'action et couleur neutre ; la console n'invente ni
+libellé ni règle.
+
+| Champ             | Type         | Règle                                                                                                                                                    |
+|-------------------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `label`           | string       | Libellé du bouton, 80 caractères maximum                                                                                                                 |
+| `tone`            | enum         | `success`, `danger`, `warning`, `info` ou `neutral` ; à défaut, couleur déduite (`REJET*` → danger, `IMPUTER` → info, `VALIDER`/`SOUMETTRE`/`SIGNER` → success) |
+| `confirm`         | string       | Message de confirmation affiché dans une modale avant exécution, 200 caractères maximum ; absent = exécution directe                                      |
+| `comment.required`| bool         | Motif obligatoire : l'API refuse l'action sans commentaire (400), y compris hors console                                                                 |
+| `comment.choices` | list[string] | Motifs proposés dans la liste (120 caractères maximum, sans doublon ni vide) ; la saisie d'un autre motif reste possible. Absent = champ libre            |
+| `imputation`      | bool         | Réservé à l'action `IMPUTER` (400 sinon) : la console ouvre la modale de choix du destinataire                                                           |
+
+Deux transitions de même `source` et même `action` (conditions multiples) doivent
+porter exactement la même configuration `ui` (sinon 400) : le bouton est unique.
+La configuration entre dans l'empreinte : la modifier crée une nouvelle version.
 
 > Il n'existe pas de bloc `outputs:` : une donnée produite en cours de circuit
 > (ex. `numeroOfficiel`) est exigée via `requiredDataOnValidate` et conservée dans

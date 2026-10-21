@@ -1,6 +1,6 @@
 package sn.gouv.mfp.workflow.web.dev;
 
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -34,14 +34,37 @@ class DevTokenEndpointTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    /**
+     * Un jeton par rôle moteur réellement déclaré par l'émetteur de développement. La liste
+     * est fermée et suit les owners des deux circuits servis en dev : {@code E_SERVICE_DEMANDE}
+     * puis {@code GIRAFE_ACTES} v8 (chaîne ministérielle complète). Ajouter un rôle sans
+     * étape dans un circuit rend sa bannette définitivement vide.
+     */
     @Test
     void tokens_shouldIssueOnePerDeclaredRole() throws Exception {
         mockMvc.perform(get("/api/dev/tokens"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()", greaterThanOrEqualTo(7)))
+                .andExpect(jsonPath("$[*].role", containsInAnyOrder(
+                        "CITOYEN",
+                        "CHEF_DIVISION",
+                        "AGENT_TRAITEMENT",
+                        "DLEC",
+                        "DGFP",
+                        "SG",
+                        "AGENT_BUREAU",
+                        "CHEF_BUREAU",
+                        "S_VISA",
+                        "DS",
+                        "DPR",
+                        "DPB",
+                        "SG_CABINET",
+                        "MINISTRE",
+                        "SGG",
+                        "NUMEROTEUR")))
                 .andExpect(jsonPath("$[0].role").isNotEmpty())
                 .andExpect(jsonPath("$[0].token").isNotEmpty())
-                .andExpect(jsonPath("$[0].subject").isNotEmpty());
+                .andExpect(jsonPath("$[0].subject").isNotEmpty())
+                .andExpect(jsonPath("$[0].identity").value(org.hamcrest.Matchers.containsString(":dev-")));
     }
 
     @Test

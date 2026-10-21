@@ -53,7 +53,8 @@ public class WorkflowDefinitionViewService {
                         step.getName(),
                         step.getType(),
                         step.getOwners() != null ? step.getOwners() : List.of(),
-                        step.getRequiredData() != null ? step.getRequiredData() : List.of()))
+                        step.getRequiredData() != null ? step.getRequiredData() : List.of(),
+                        step.getScopeConfig()))
                 .sorted(Comparator.comparing(StepView::key))
                 .toList();
         List<TransitionView> transitionViews =
@@ -63,7 +64,8 @@ public class WorkflowDefinitionViewService {
                                 transition.getAction(),
                                 transition.getTargetStepKey(),
                                 transition.getConditionExpression(),
-                                transition.isSetsHandler()))
+                                transition.isSetsHandler(),
+                                transition.getUiConfig()))
                         .sorted(Comparator.comparing(TransitionView::source)
                                 .thenComparing(TransitionView::action)
                                 .thenComparing(TransitionView::target))
@@ -93,13 +95,22 @@ public class WorkflowDefinitionViewService {
             List<TransitionView> transitions) {
     }
 
-    /** Étape exposée : nature, rôles responsables et données obligatoires. */
+    /** Étape exposée : nature, rôles responsables, données obligatoires et périmètre. */
     public record StepView(
             String key,
             String name,
             StepType type,
             List<String> owners,
-            List<String> requiredData) {
+            List<String> requiredData,
+            Map<String, Object> scope) {
+        public StepView(
+                String key,
+                String name,
+                StepType type,
+                List<String> owners,
+                List<String> requiredData) {
+            this(key, name, type, owners, requiredData, null);
+        }
     }
 
     /** Transition exposée : condition SpEL éventuelle et marqueur de traitement. */
@@ -108,6 +119,7 @@ public class WorkflowDefinitionViewService {
             String action,
             String target,
             String condition,
-            boolean setsHandler) {
+            boolean setsHandler,
+            Map<String, Object> ui) {
     }
 }

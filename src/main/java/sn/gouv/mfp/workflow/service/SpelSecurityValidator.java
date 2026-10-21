@@ -1,5 +1,6 @@
 package sn.gouv.mfp.workflow.service;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.springframework.expression.ParseException;
 import org.springframework.expression.spel.SpelNode;
@@ -323,8 +324,50 @@ public final class SpelSecurityValidator {
         }
     }
 
-    private static WorkflowValidationException refused(String reason) {
-        return new WorkflowValidationException("Condition SpEL refusée : " + reason + ".");
+    /**
+     * Clés de premier niveau référencées par une condition canonique
+     * ({@code #variables['cle']} ou {@code #variables.cle}). Sert uniquement aux messages
+     * de diagnostic (variable absente à l'initiation, MOT-04) : le contrôle d'accès ne
+     * repose jamais sur cette extraction.
+     */
+    public static Set<String> referencedKeys(String condition) {
+        if (condition == null || condition.isBlank()) {
+            return Set.of();
+        }
+        SpelNode ast;
+        try {
+            ast = ((SpelExpression) PARSER.parseExpression(normalize(condition))).getAST();
+        } catch (ParseException e) {
+            return Set.of();
+        }
+        Set<String> keys = new LinkedHashSet<>();
+        collectKeys(ast, keys);
+        return keys;
+    }
+
+    private static void collectKeys(SpelNode node, Set<String> keys) {
+        if (node instanceof CompoundExpression
+                && node.getChildCount() >= 2
+                && node.getChild(0) instanceof VariableReference reference
+                && CANONICAL_VARIABLE.equals(reference.toStringAST())) {
+            String key = linkKey(node.getChild(1));
+            if (key != null) {
+                keys.add(key);
+            }
+        } else if (node instanceof Indexer
+                && node.getChildCount() > 1
+                && node.getChild(0) instanceof VariableReference reference
+                && CANONICAL_VARIABLE.equals(reference.toStringAST())
+                && node.getChild(1) instanceof Literal literal
+                && literal.getLiteralValue().getValue() instanceof String key) {
+            keys.add(key);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectKeys(node.getChild(i), keys);
+        }
+    }
+
+    private static WorkflowValidationException refused(String reason) {        return new WorkflowValidationException("Condition SpEL refusée : " + reason + ".");
     }
 
     private static boolean matchesWordAt(String text, int index, String word) {

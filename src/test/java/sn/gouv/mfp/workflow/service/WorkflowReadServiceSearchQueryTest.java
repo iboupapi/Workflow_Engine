@@ -42,7 +42,9 @@ class WorkflowReadServiceSearchQueryTest {
     private final WorkflowTransitionRepository transitions =
             Mockito.mock(WorkflowTransitionRepository.class);
     private final WorkflowReadService readService =
-            new WorkflowReadService(instances, histories, steps, transitions);
+            new WorkflowReadService(instances, histories, steps, transitions,
+                    new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
+                    new ConditionEvaluatorService());
 
     @Test
     void search_loadsOwnersOnceAndNoHistory_perCandidate() {

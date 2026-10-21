@@ -49,7 +49,9 @@ class WorkflowExecutionTransitionRoleTest {
     private final ConditionEvaluatorService conditionEvaluator =
             Mockito.mock(ConditionEvaluatorService.class);
     private final WorkflowExecutionService executionService = new WorkflowExecutionService(
-            definitions, steps, transitions, instances, histories, conditionEvaluator);
+            definitions, steps, transitions, instances, histories, conditionEvaluator,
+            new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
+            event -> { });
 
     @Test
     void transition_refusesRoleNotResponsible_beforeAnyMutation() {

@@ -44,6 +44,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requests/submissions/{submissionId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lister les révisions d'une demande
+         * @description FRM-04 : historique append-only des saisies, de la version 1 (soumission initiale) à la version courante. Brouillon : son auteur seul. Demande soumise : mêmes règles de visibilité que le dossier.
+         */
+        get: operations["listRevisions"];
+        put?: never;
+        /**
+         * Réviser une demande
+         * @description FRM-04 : enregistre une nouvelle saisie sans écraser la précédente. La saisie est validée contre le formulaire figé de la demande, puis les variables de décision du dossier sont mises à jour (REQ-02). Réservé à l'auteur, tant que le dossier est actif.
+         */
+        post: operations["revise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requests/submissions/{submissionId}/attachments": {
         parameters: {
             query?: never;
@@ -356,6 +380,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instances/{instanceId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lister les révisions d'un dossier
+         * @description Fiche dossier : révisions de la demande qui a créé le dossier, selon les règles de visibilité du dossier. Un dossier ouvert par le moteur sans demande rattachée n'a aucune révision (liste vide).
+         */
+        get: operations["listInstanceRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instances/{instanceId}/history": {
         parameters: {
             query?: never;
@@ -368,6 +412,40 @@ export interface paths {
          * @description Traces chronologiques (action, acteur, motif, date UTC) d'un dossier lisible.
          */
         get: operations["getHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{instanceId}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lister les documents finaux d'un dossier */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instances/{instanceId}/documents/{documentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Télécharger le document final */
+        get: operations["download"];
         put?: never;
         post?: never;
         delete?: never;
@@ -598,6 +676,34 @@ export interface components {
             /** Format: date-time */
             submittedAt?: string;
         };
+        /** @description Révision d'une demande déjà soumise. */
+        RevisionRequest: {
+            /** @description Nouvelle saisie, validée contre le formulaire figé de la demande. */
+            formData?: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description Motif de la révision (facultatif).
+             * @example Correction demandée par le bureau
+             */
+            reason?: string;
+        };
+        RevisionView: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            submissionId?: string;
+            /** Format: int32 */
+            version?: number;
+            formData?: {
+                [key: string]: unknown;
+            };
+            submittedBy?: string;
+            reason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            changedFields?: string[];
+        };
         AttachmentView: {
             /** Format: uuid */
             id?: string;
@@ -781,6 +887,9 @@ export interface components {
             type?: "START" | "TASK" | "END";
             owners?: string[];
             requiredData?: string[];
+            scope?: {
+                [key: string]: unknown;
+            };
         };
         TransitionView: {
             source?: string;
@@ -788,6 +897,9 @@ export interface components {
             target?: string;
             condition?: string;
             setsHandler?: boolean;
+            ui?: {
+                [key: string]: unknown;
+            };
         };
         VariableDeclaration: {
             key?: string;
@@ -878,14 +990,36 @@ export interface components {
             timestamp?: string;
             comment?: string;
         };
+        DocumentView: {
+            /** Format: uuid */
+            id?: string;
+            number?: string;
+            filename?: string;
+            mimeType?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            sha256Hash?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
         ActionOption: {
             action?: string;
             targets?: string[];
             requiredData?: string[];
+            ui?: components["schemas"]["Ui"];
+        };
+        Ui: {
+            label?: string;
+            tone?: string;
+            confirm?: string;
+            commentRequired?: boolean;
+            commentChoices?: string[];
+            imputation?: boolean;
         };
         DevToken: {
             role?: string;
             subject?: string;
+            identity?: string;
             token?: string;
             /** Format: date-time */
             expiresAt?: string;
@@ -1049,6 +1183,110 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["SubmissionView"];
+                };
+            };
+        };
+    };
+    listRevisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la demande. */
+                submissionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Révisions visibles, dans l'ordre des versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+            /** @description Demande inconnue ou non visible. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+        };
+    };
+    revise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la demande. */
+                submissionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Révision enregistrée. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"];
+                };
+            };
+            /** @description Saisie non conforme au formulaire figé. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"];
+                };
+            };
+            /** @description Demande inconnue ou d'un autre demandeur. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"];
+                };
+            };
+            /** @description Brouillon, ou dossier clos. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"];
                 };
             };
         };
@@ -1959,6 +2197,47 @@ export interface operations {
             };
         };
     };
+    listInstanceRevisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du dossier. */
+                instanceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Révisions du dossier. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+            /** @description Dossier inconnu ou non visible. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RevisionView"][];
+                };
+            };
+        };
+    };
     getHistory: {
         parameters: {
             query?: never;
@@ -1996,6 +2275,90 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["HistoryResponse"][];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du dossier. */
+                instanceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Documents émis (liste vide avant clôture). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentView"][];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentView"][];
+                };
+            };
+            /** @description Dossier inconnu ou non visible. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentView"][];
+                };
+            };
+        };
+    };
+    download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du dossier. */
+                instanceId: string;
+                /** @description Identifiant du document. */
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contenu du PDF. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Document ou dossier inconnu, ou dossier non visible. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
                 };
             };
         };

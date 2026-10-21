@@ -8,10 +8,15 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * Émetteurs JWT configurés (cahier de recette, section 2).
  * <p>
  * Chaque émetteur déclare EXACTEMENT UNE source de clés : {@code hmac-secret} partagé
- * (émetteur de test local uniquement) OU {@code jwks-uri} distante (annuaire, portail).
- * Sans émetteur configuré, aucun jeton n'est accepté (refus par défaut).
+ * (émetteur de test local uniquement, interdit en production) OU {@code jwks-uri} distante
+ * (annuaire, portail) OU {@code public-key-pem} (clé publique RSA au format X.509/PEM,
+ * signature RS256). Sans émetteur configuré, aucun jeton n'est accepté (refus par défaut).
  * Émetteurs réels, rôles et arbitrage moteur/applications : à confirmer avec le
  * ministère avant le pilote (§14 du cahier de recette).
+ * <p>
+ * La clé de la carte est le <strong>nom d'émetteur</strong> : c'est lui qui préfixe les
+ * identités ({@code nomEmetteur:sub}, SEC-03). Il est validé au démarrage par
+ * {@link SecurityGuardrail}.
  */
 @ConfigurationProperties(prefix = "auth.jwt")
 public record JwtProperties(Map<String, IssuerProperties> issuers) {
@@ -21,6 +26,9 @@ public record JwtProperties(Map<String, IssuerProperties> issuers) {
      * @param audience     valeur exigée dans {@code aud}
      * @param hmacSecret   clé partagée (émetteur de test local uniquement)
      * @param jwksUri      jeu de clés distant (annuaire, portail)
+     * @param publicKeyPem clé publique RSA au format PEM (RS256) ; en-têtes
+     *                     {@code -----BEGIN PUBLIC KEY-----} facultatifs, les espaces et
+     *                     retours à la ligne sont ignorés
      * @param rolesClaim   nom de la revendication contenant les rôles (défaut :
      *                     {@code roles}). Doit pointer vers un <strong>tableau de chaînes
      *                     au niveau racine</strong> du jeton. Les chemins imbriqués (ex.
@@ -38,6 +46,7 @@ public record JwtProperties(Map<String, IssuerProperties> issuers) {
             String audience,
             String hmacSecret,
             String jwksUri,
+            String publicKeyPem,
             String rolesClaim,
             Map<String, List<String>> roleMapping) {
     }

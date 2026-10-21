@@ -13,6 +13,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StreamUtils;
 import sn.gouv.mfp.workflow.domain.definition.EntryPoint;
+import sn.gouv.mfp.workflow.domain.definition.VariableDeclaration;
 import sn.gouv.mfp.workflow.exception.WorkflowNotFoundException;
 import sn.gouv.mfp.workflow.service.WorkflowDefinitionViewService.StepView;
 import sn.gouv.mfp.workflow.service.WorkflowDefinitionViewService.TransitionView;
@@ -41,7 +42,10 @@ class WorkflowDefinitionViewTest {
 
         assertThat(view.key()).isEqualTo(key);
         assertThat(view.entryPoints()).extracting(EntryPoint::role).containsExactly("CITOYEN");
-        assertThat(view.variables()).isEmpty();
+        // « assignee » est déclarée pour départager les deux sorties du chef.
+        assertThat(view.variables())
+                .extracting(VariableDeclaration::key)
+                .containsExactly("assignee");
         assertThat(view.steps()).extracting(StepView::key)
                 .containsExactlyInAnyOrder(
                         "DEPOT_CITOYEN",
@@ -51,17 +55,17 @@ class WorkflowDefinitionViewTest {
                         "DGFP",
                         "SG",
                         "DEMANDE_TRAITEE");
-        // Les deux sorties du chef vers la DLEC : traitement direct marqué, validation après
-        // délégation NON marquée (règle métier du rapport d'étude).
+        // Les deux sorties du chef vers la DLEC portent la même action VALIDER (un seul
+        // bouton) : traitement direct marqué, validation après délégation NON marquée.
         assertThat(view.transitions())
                 .filteredOn(t -> t.source().equals("CHEF_DIVISION") && t.target().equals("DLEC"))
                 .extracting(TransitionView::action, TransitionView::setsHandler)
-                .containsExactlyInAnyOrder(tuple("VALIDER", true), tuple("TRANSMETTRE", false));
+                .containsExactlyInAnyOrder(tuple("VALIDER", true), tuple("VALIDER", false));
         // Rejet des autorités supérieures : cible dynamique RESPONSABLE_TRAITEMENT.
         assertThat(view.transitions())
                 .filteredOn(t -> t.target().equals("RESPONSABLE_TRAITEMENT"))
                 .extracting(TransitionView::source)
-                .containsExactlyInAnyOrder("DLEC", "DGFP");
+                .containsExactlyInAnyOrder("DLEC", "DGFP", "SG");
         assertThat(view.steps())
                 .filteredOn(s -> s.key().equals("DEPOT_CITOYEN"))
                 .extracting(StepView::owners)

@@ -46,6 +46,9 @@ class WorkflowDefinitionLoaderServiceTest {
     @Autowired
     private WorkflowTransitionRepository transitions;
 
+    @Autowired
+    private WorkflowDefinitionViewService viewService;
+
     @Test
     void importGirafe_shouldPersistFullCircuitAsNextVersion() throws Exception {
         String key = "GIRAFE_T_" + UUID.randomUUID().toString().substring(0, 8);
@@ -196,6 +199,89 @@ class WorkflowDefinitionLoaderServiceTest {
         assertThat(result.created()).isTrue();
         assertThat(result.definition().getKey()).isEqualTo(key);
         assertThat(steps.findByDefinitionId(result.definition().getId())).hasSize(7);
+    }
+
+    @Test
+    void importStepScope_shouldPersistAndExposeIt() {
+        String key = "SCOPE_T_" + UUID.randomUUID().toString().substring(0, 8);
+        String yaml = """
+                definition:
+                  key: "%s"
+                  name: "Circuit avec perimetre"
+                variables:
+                  - key: "directionDestinataire"
+                steps:
+                  - key: "DEPOT"
+                    name: "Depot"
+                    type: "START"
+                    owners:
+                      - "CITOYEN"
+                    scope:
+                      mode: "STATIC"
+                      direction: "DGFP"
+                      bureau: "BUREAU_ACTES"
+                  - key: "CLOTURE"
+                    name: "Cloture"
+                    type: "END"
+                    owners:
+                      - "DGFP"
+                transitions:
+                  - source: "DEPOT"
+                    action: "SOUMETTRE"
+                    target: "CLOTURE"
+                """.formatted(key);
+
+        DefinitionImport result = loaderService.loadAndSaveYamlDefinition(yaml);
+
+        WorkflowStep step = steps
+                .findByDefinitionIdAndStepKey(result.definition().getId(), "DEPOT")
+                .orElseThrow();
+        assertThat(step.getScopeConfig())
+                .isEqualTo(Map.of("mode", "STATIC", "direction", "DGFP", "bureau", "BUREAU_ACTES"));
+
+        var view = viewService.view(key);
+        assertThat(view.steps())
+                .filteredOn(s -> "DEPOT".equals(s.key()))
+                .singleElement()
+                .satisfies(s -> assertThat(s.scope()).isEqualTo(step.getScopeConfig()));
+
+        DefinitionImport same = loaderService.loadAndSaveYamlDefinition(yaml);
+        assertThat(same.created()).isFalse();
+
+        DefinitionImport changed = loaderService.loadAndSaveYamlDefinition(
+                yaml.replace("direction: \"DGFP\"", "direction: \"DPR\""));
+        assertThat(changed.created()).isTrue();
+        assertThat(changed.definition().getVersion()).isEqualTo(2);
+        assertThat(steps
+                        .findByDefinitionIdAndStepKey(changed.definition().getId(), "DEPOT")
+                        .orElseThrow()
+                        .getScopeConfig())
+                .containsEntry("direction", "DPR");
+    }
+
+    @Test
+    void importStepScopeWithUnknownMode_shouldReject() {
+        String yaml = """
+                definition:
+                  key: "SCOPE_BAD"
+                  name: "Perimetre invalide"
+                variables: []
+                steps:
+                  - key: "A"
+                    type: "START"
+                    scope:
+                      mode: "MAGIQUE"
+                  - key: "B"
+                    type: "END"
+                transitions:
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "B"
+                """;
+
+        assertThatThrownBy(() -> loaderService.loadAndSaveYamlDefinition(yaml))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("mode inconnu");
     }
 
     @Test
@@ -378,6 +464,136 @@ class WorkflowDefinitionLoaderServiceTest {
                 .containsEntry("maxActiveInstancesPerType", 2)
                 .containsEntry("maxActiveInstancesPerInitiator", 5)
                 .containsEntry("resumeStrategyDefault", "FROM_START");
+    }
+
+    @Test
+    void importWithUnknownActionTone_shouldReject() {
+        String yaml = """
+                definition:
+                  key: "BROKEN_TONE"
+                  name: "Circuit cassé"
+                variables: []
+                steps:
+                  - key: "A"
+                    type: "START"
+                  - key: "B"
+                    type: "END"
+                transitions:
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "B"
+                    ui:
+                      tone: "arc-en-ciel"
+                """;
+
+        assertThatThrownBy(() -> loaderService.loadAndSaveYamlDefinition(yaml))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("tonalité");
+    }
+
+    @Test
+    void importWithDivergentUiForTheSameButton_shouldReject() {
+        String yaml = """
+                definition:
+                  key: "BROKEN_UI"
+                  name: "Circuit cassé"
+                variables: []
+                steps:
+                  - key: "A"
+                    type: "START"
+                  - key: "B"
+                    type: "END"
+                  - key: "C"
+                    type: "END"
+                transitions:
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "B"
+                    ui:
+                      label: "Valider"
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "C"
+                    ui:
+                      label: "Approuver"
+                """;
+
+        assertThatThrownBy(() -> loaderService.loadAndSaveYamlDefinition(yaml))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("configurations 'ui' différentes");
+    }
+
+    @Test
+    void importWithImputationModalOnAnotherAction_shouldReject() {
+        String yaml = """
+                definition:
+                  key: "BROKEN_IMPUTATION"
+                  name: "Circuit cassé"
+                variables: []
+                steps:
+                  - key: "A"
+                    type: "START"
+                  - key: "B"
+                    type: "END"
+                transitions:
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "B"
+                    ui:
+                      imputation: true
+                """;
+
+        assertThatThrownBy(() -> loaderService.loadAndSaveYamlDefinition(yaml))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("imputation");
+    }
+
+    @Test
+    void importWithUiConfig_shouldPersistAndCreateNewVersionOnLabelChange() {
+        String key = "UI_" + UUID.randomUUID().toString().substring(0, 8);
+        String label = "Valider " + key;
+        String yaml = """
+                definition:
+                  key: "%s"
+                  name: "Circuit boutons"
+                variables: []
+                steps:
+                  - key: "A"
+                    type: "START"
+                  - key: "B"
+                    type: "END"
+                transitions:
+                  - source: "A"
+                    action: "VALIDER"
+                    target: "B"
+                    ui:
+                      label: "%s"
+                      tone: "success"
+                      comment:
+                        required: true
+                        choices: ["Motif A", "Motif B"]
+                """.formatted(key, label);
+
+        DefinitionImport first = loaderService.loadAndSaveYamlDefinition(yaml);
+        var transition = transitions.findBySourceStepId(
+                        steps.findByDefinitionIdAndStepKey(first.definition().getId(), "A")
+                                .orElseThrow().getId())
+                .getFirst();
+        assertThat(transition.getUiConfig())
+                .containsEntry("label", label)
+                .containsEntry("tone", "success");
+        assertThat(first.created()).isTrue();
+
+        // Réimport à l'identique : idempotent (l'empreinte inclut la configuration d'UI).
+        DefinitionImport again = loaderService.loadAndSaveYamlDefinition(yaml);
+        assertThat(again.created()).isFalse();
+        assertThat(again.definition().getVersion()).isEqualTo(1);
+
+        // Libellé modifié : nouvelle version, pas de réutilisation silencieuse.
+        DefinitionImport changed = loaderService.loadAndSaveYamlDefinition(
+                yaml.replace(label, "Approuver"));
+        assertThat(changed.created()).isTrue();
+        assertThat(changed.definition().getVersion()).isEqualTo(2);
     }
 
     private String girafeYaml() throws Exception {

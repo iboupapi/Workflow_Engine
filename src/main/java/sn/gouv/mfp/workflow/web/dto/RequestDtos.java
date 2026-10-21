@@ -21,4 +21,17 @@ public final class RequestDtos {
                     example = "{\"nom\": \"Awa Diop\", \"motif\": \"Promotion\"}")
             Map<String, Object> formData) {
     }
+
+    /**
+     * Révision d'une demande (FRM-04) : la nouvelle saisie remplace la version courante sans
+     * effacer les précédentes. Le motif est facultatif ; l'auteur est l'identité du jeton.
+     */
+    @Schema(description = "Révision d'une demande déjà soumise.")
+    public record RevisionRequest(
+            @Schema(description = "Nouvelle saisie, validée contre le formulaire figé de la demande.")
+            Map<String, Object> formData,
+            @Schema(description = "Motif de la révision (facultatif).",
+                    example = "Correction demandée par le bureau")
+            String reason) {
+    }
 }

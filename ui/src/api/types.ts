@@ -19,7 +19,10 @@ export type InstanceView = 'MINE' | 'INBOX' | 'ALL'
 /** Dossier en circulation. */
 export type WorkflowInstance = Present<Schemas['WorkflowInstanceResponse']>
 
-export type StepView = Present<Schemas['StepView']>
+/** Etape d'un circuit : le perimetre `scope` est un bloc libre du YAML, nullable. */
+export type StepView = Omit<Present<Schemas['StepView']>, 'scope'> & {
+  scope: Record<string, unknown> | null
+}
 
 export type TransitionView = Present<Schemas['TransitionView']>
 
@@ -103,6 +106,22 @@ export type DraftView = Omit<Present<Schemas['DraftView']>, 'formData'> & {
   formData: Record<string, unknown>
 }
 
+/**
+ * Revision d'une demande (FRM-04) : version append-only de la saisie. La version 1 est la
+ * soumission initiale ; `changedFields` liste les champs modifies depuis la version precedente.
+ */
+export type RevisionView = Omit<
+  Present<Schemas['RevisionView']>,
+  'formData' | 'changedFields' | 'reason'
+> & {
+  formData: Record<string, unknown>
+  changedFields: string[]
+  reason: string | null
+}
+
+/** Corps de requete pour reviser une demande : nouvelle saisie + motif facultatif. */
+export type RevisionRequest = Schemas['RevisionRequest']
+
 /** Verdict de l'analyse antivirus d'une piece jointe (FRM-05). */
 export type AttachmentScanStatus = NonNullable<Schemas['AttachmentView']['scanStatus']>
 
@@ -111,6 +130,12 @@ export type AttachmentScanStatus = NonNullable<Schemas['AttachmentView']['scanSt
  * les metadonnees servent au rendu, et le verdict conditionne la mise a disposition.
  */
 export type AttachmentView = Present<Schemas['AttachmentView']>
+
+/**
+ * Document final d'un dossier clos (FRM-06) : PDF numere, empreinte SHA-256 et piece
+ * scellee en base, produite une seule fois au passage de l'etape de fin.
+ */
+export type FinalDocumentView = Present<Schemas['DocumentView']>
 
 /* --------------------------------------------------------------------------------------
  * Espace d'administration des E-Services (REQ-01, REQ-02, FRM-01).
@@ -160,6 +185,9 @@ export type FormSchemaView = Omit<
 /** Circuit deploye proposable a la publication (derniere version de chaque cle). */
 export type DeployedWorkflowView = Present<Schemas['DeployedWorkflowView']>
 
+/** Accuse d'import d'un YAML : version creee et volumetrie persistee. */
+export type ImportedWorkflow = Present<Schemas['WorkflowDefinitionResponse']>
+
 /** Corps des endpoints d'administration : tous les champs restent facultatifs. */
 export type CreateRequestTypeRequest = Schemas['CreateRequestTypeRequest']
 
@@ -204,6 +232,9 @@ export interface JsonSchemaProperty {
   maxLength?: number
   pattern?: string
   default?: unknown
+  /** Restrictions de depot d'une piece jointe (annotations du Form Studio, FRM-05). */
+  'x-accept'?: unknown
+  'x-max-size-bytes'?: unknown
 }
 
 /** UI Schema : presentation par champ, plus l'ordre souhaite des champs. */

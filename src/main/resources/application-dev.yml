@@ -21,6 +21,10 @@
 # absente, l'action est refusee (400).
 # ==============================================================================
 auth:
+  admin:
+    # Seul l'émetteur local d'agents peut porter des administrateurs : un jeton de
+    # l'émetteur « usagers » ne peut jamais être administrateur (SEC-03).
+    allowed-issuers: ${ADMIN_ALLOWED_ISSUERS:test}
   jwt:
     issuers:
       test:
@@ -29,14 +33,28 @@ auth:
         hmac-secret: ${TEST_ISSUER_SECRET:}
         roles-claim: "roles"
         # Correspondance role moteur -> roles du jeton (celles que porte le jeton emis).
+        # La liste couvre TOUS les owners des circuits testes : E_SERVICE_DEMANDE et
+        # GIRAFE_ACTES v8 (chaîne complète jusqu'au numéroteur). Un rôle déclaré ici mais
+        # absent de tout circuit ne doit pas rester : sa bannette serait toujours vide.
         role-mapping:
+          # E_SERVICE_DEMANDE
           CITOYEN: ["CITOYEN"]
           CHEF_DIVISION: ["CHEF_DIVISION"]
           AGENT_TRAITEMENT: ["AGENT_TRAITEMENT"]
           DLEC: ["DLEC"]
           DGFP: ["DGFP"]
           SG: ["SG"]
+          # GIRAFE_ACTES v8 (chaîne ministérielle des actes)
           AGENT_BUREAU: ["AGENT_BUREAU"]
+          CHEF_BUREAU: ["CHEF_BUREAU"]
+          S_VISA: ["S_VISA"]
+          DS: ["DS"]
+          DPR: ["DPR"]
+          DPB: ["DPB"]
+          SG_CABINET: ["SG_CABINET"]
+          MINISTRE: ["MINISTRE"]
+          SGG: ["SGG"]
+          NUMEROTEUR: ["NUMEROTEUR"]
 
 app:
   cors:

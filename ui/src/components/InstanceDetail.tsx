@@ -1,31 +1,102 @@
 import { useState } from 'react'
-import { useActions, useHistory, useInstance, useTransition } from '../api/hooks'
+import { useActions, useDevTokens, useHistory, useInstance, useTransition } from '../api/hooks'
+import type { ActionOption } from '../api/types'
 import { statusTone } from '../lib/status'
 import { AttachmentList } from './AttachmentList'
+import { FinalDocumentCard } from './FinalDocumentCard'
+import { RevisionHistory } from './RevisionHistory'
 import { Badge, ErrorNote, Panel } from './ui'
 
 function formatTimestamp(value: string): string {
   return new Date(value).toLocaleString('fr-FR')
 }
 
-/** Detail d'un dossier : etat, variables, actions possibles et historique. */
-export function InstanceDetail({ id }: { id: string }) {
+/** Couleur du bouton d'action, telle que configuree dans le studio no-code. */
+const TONE_BUTTON: Record<string, string> = {
+  success: 'border-mfp-green bg-mfp-green/10 text-mfp-green hover:bg-mfp-green/20',
+  danger: 'border-red-500 bg-red-50 text-red-700 hover:bg-red-100',
+  warning: 'border-mfp-orange bg-mfp-orange/10 text-mfp-orange hover:bg-mfp-orange/20',
+  info: 'border-blue-500 bg-blue-50 text-blue-700 hover:bg-blue-100',
+  neutral: 'border-line-strong bg-surface text-ink hover:bg-surface-muted',
+}
+
+/** Detail d'un dossier : etat, variables, actions configurées, revisions et historique. */
+export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubject?: string | null }) {
   const instance = useInstance(id)
   const actions = useActions(id)
   const history = useHistory(id)
   const transition = useTransition(id)
-  const [variablesJson, setVariablesJson] = useState('{}')
+  const agents = useDevTokens()
   const [comment, setComment] = useState('')
+  const [choice, setChoice] = useState('')
+  const [imputing, setImputing] = useState<ActionOption | null>(null)
+  const [confirming, setConfirming] = useState<ActionOption | null>(null)
+  const [assignee, setAssignee] = useState('')
+  const [notice, setNotice] = useState<string | null>(null)
 
-  function run(action: string): void {
-    let variables: Record<string, unknown> | undefined
-    try {
-      variables = variablesJson.trim() === '' ? undefined : (JSON.parse(variablesJson) as Record<string, unknown>)
-    } catch {
+  const trail = history.data ?? []
+  const lastEntry = trail.length > 0 ? trail[trail.length - 1] : undefined
+  const initiatorStep = trail.length > 0 ? trail[0].fromStep : undefined
+  const returnedToInitiator =
+    lastEntry != null
+    && lastEntry.action.startsWith('REJET')
+    && lastEntry.toStep === initiatorStep
+  const correctionAsked =
+    returnedToInitiator
+    && viewerSubject != null
+    && instance.data?.initiatorId === viewerSubject
+
+  function run(action: string, variables?: Record<string, unknown>, motif?: string): void {
+    setNotice(null)
+    transition.mutate({ action, variables, comment: motif === '' ? undefined : motif })
+  }
+
+  // La configuration vient du YAML (bloc 'ui') : la console n'invente ni libelle ni regle.
+  function startAction(option: ActionOption): void {
+    if (option.ui?.imputation === true) {
+      setAssignee('')
+      setImputing(option)
       return
     }
-    transition.mutate({ action, variables, comment: comment === '' ? undefined : comment })
+    if (option.ui?.commentRequired === true || option.ui?.confirm != null) {
+      setComment('')
+      setChoice('')
+      setNotice(null)
+      setConfirming(option)
+      return
+    }
+    run(option.action)
   }
+
+  function confirmAction(): void {
+    if (confirming == null) return
+    const ui = confirming.ui
+    const choices = ui?.commentChoices ?? []
+    const freeText = choices.length === 0 || choice === '__AUTRE__'
+    const motif = freeText ? comment.trim() : choice
+    if (ui?.commentRequired === true && motif === '') {
+      setNotice(
+        choices.length > 0
+          ? 'Choisissez un motif dans la liste.'
+          : 'Un motif est obligatoire pour cette action.',
+      )
+      return
+    }
+    setConfirming(null)
+    run(confirming.action, undefined, motif)
+  }
+
+  function confirmImputation(): void {
+    if (imputing == null || assignee === '') return
+    run(imputing.action, { assignee })
+    setImputing(null)
+  }
+
+  // L'annuaire n'existe pas encore : en dev, la liste des agents vient des jetons de test.
+  // Le citoyen n'est jamais un destinataire d'imputation.
+  const candidates = (agents.data ?? []).filter(
+    (token) => token.role !== 'CITOYEN' && token.identity != null,
+  )
 
   return (
     <Panel
@@ -59,9 +130,38 @@ export function InstanceDetail({ id }: { id: string }) {
         </details>
       )}
 
+      {correctionAsked && (
+        <div className="mt-4 rounded-md border border-mfp-orange bg-surface-muted p-3 text-sm">
+          <p className="font-medium text-ink">Correction demandée</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            Motif : « {lastEntry?.comment ?? '—'} » — corrigez la demande ci-dessous
+            (nouvelle révision), puis utilisez l'action SOUMETTRE pour la renvoyer.
+          </p>
+        </div>
+      )}
+
       {instance.data && (
         <div className="mt-4 border-t border-line pt-4">
           <AttachmentList instanceId={id} />
+        </div>
+      )}
+
+      {instance.data && (
+        <div className="mt-4 border-t border-line pt-4">
+          <FinalDocumentCard instanceId={id} />
+        </div>
+      )}
+
+      {instance.data && (
+        <div className="mt-4 border-t border-line pt-4">
+          <RevisionHistory
+            instanceId={id}
+            canRevise={
+              viewerSubject != null
+              && instance.data.initiatorId === viewerSubject
+              && instance.data.status === 'ACTIVE'
+            }
+          />
         </div>
       )}
 
@@ -76,41 +176,29 @@ export function InstanceDetail({ id }: { id: string }) {
               key={option.action}
               type="button"
               disabled={transition.isPending}
-              onClick={() => run(option.action)}
-              className="rounded-md border border-line-strong px-3 py-1.5 text-sm text-ink hover:bg-surface-muted disabled:opacity-50"
+              onClick={() => startAction(option)}
+              className={`rounded-md border px-3 py-1.5 text-sm disabled:opacity-50 ${
+                TONE_BUTTON[option.ui?.tone ?? 'neutral'] ?? TONE_BUTTON.neutral
+              }`}
             >
-              {option.action}
+              {option.ui?.label ?? option.action}
               {option.requiredData.length > 0 && (
-                <span className="ml-2 text-xs text-mfp-orange">
+                <span className="ml-2 text-xs opacity-80">
                   {option.requiredData.join(', ')}
                 </span>
               )}
             </button>
           ))}
           {actions.data && actions.data.length === 0 && (
-            <p className="text-sm text-ink-muted">Dossier terminé : aucune action.</p>
+            <p className="text-sm text-ink-muted">
+              {instance.data && instance.data.status === 'ACTIVE'
+                ? 'Aucune action pour vos rôles à cette étape.'
+                : 'Dossier terminé : aucune action.'}
+            </p>
           )}
         </div>
-
-        <div className="mt-3 grid gap-2">
-          <label className="text-xs text-ink-muted" htmlFor="transition-variables">
-            Variables à fusionner (JSON, facultatif)
-          </label>
-          <textarea
-            id="transition-variables"
-            value={variablesJson}
-            onChange={(event) => setVariablesJson(event.target.value)}
-            rows={3}
-            className="rounded-md border border-line-strong bg-surface p-2 font-mono text-xs text-ink focus:border-mfp-green focus:outline-none"
-          />
-          <input
-            value={comment}
-            onChange={(event) => setComment(event.target.value)}
-            placeholder="Commentaire (obligatoire pour un rejet)"
-            className="rounded-md border border-line-strong bg-surface p-2 text-sm text-ink focus:border-mfp-green focus:outline-none"
-          />
-        </div>
         <ErrorNote error={transition.error} />
+        {notice != null && <p className="mt-2 text-xs text-mfp-orange">{notice}</p>}
       </div>
 
       <div className="mt-4 border-t border-line pt-4">
@@ -135,6 +223,148 @@ export function InstanceDetail({ id }: { id: string }) {
           ))}
         </ol>
       </div>
+
+      {confirming != null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="action-title"
+            className="w-full max-w-md rounded-lg border border-line bg-surface p-5 shadow-xl"
+          >
+            <h3 id="action-title" className="text-sm font-semibold text-ink">
+              {confirming.ui?.label ?? confirming.action}
+            </h3>
+            {confirming.ui?.confirm != null && (
+              <p className="mt-1 text-xs text-ink-muted">{confirming.ui.confirm}</p>
+            )}
+
+            {confirming.ui?.commentRequired === true
+              && (confirming.ui.commentChoices?.length ?? 0) > 0 && (
+              <>
+                <label className="mt-4 block text-xs text-ink-muted" htmlFor="action-reason">
+                  Motif
+                </label>
+                <select
+                  id="action-reason"
+                  value={choice}
+                  onChange={(event) => setChoice(event.target.value)}
+                  className="mt-1 w-full rounded-md border border-line-strong bg-surface p-2 text-sm text-ink focus:border-mfp-green focus:outline-none"
+                >
+                  <option value="">— Choisir un motif —</option>
+                  {(confirming.ui.commentChoices ?? []).map((reason) => (
+                    <option key={reason} value={reason}>
+                      {reason}
+                    </option>
+                  ))}
+                  <option value="__AUTRE__">Autre motif…</option>
+                </select>
+              </>
+            )}
+
+            {confirming.ui?.commentRequired === true
+              && ((confirming.ui.commentChoices?.length ?? 0) === 0 || choice === '__AUTRE__') && (
+              <>
+                <label className="mt-4 block text-xs text-ink-muted" htmlFor="action-comment">
+                  Motif
+                </label>
+                <textarea
+                  id="action-comment"
+                  rows={3}
+                  value={comment}
+                  onChange={(event) => setComment(event.target.value)}
+                  placeholder="Précisez le motif…"
+                  className="mt-1 w-full rounded-md border border-line-strong bg-surface p-2 text-sm text-ink focus:border-mfp-green focus:outline-none"
+                />
+              </>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirming(null)}
+                className="rounded-md border border-line-strong px-3 py-1.5 text-sm text-ink hover:bg-surface-muted"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={transition.isPending}
+                onClick={confirmAction}
+                className={`rounded-md border px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
+                  TONE_BUTTON[confirming.ui?.tone ?? 'neutral'] ?? TONE_BUTTON.neutral
+                }`}
+              >
+                {confirming.ui?.label ?? confirming.action}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {imputing != null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="imputing-title"
+            className="w-full max-w-md rounded-lg border border-line bg-surface p-5 shadow-xl"
+          >
+            <h3 id="imputing-title" className="text-sm font-semibold text-ink">
+              {imputing.ui?.label ?? 'Imputer le dossier'}
+            </h3>
+            <p className="mt-1 text-xs text-ink-muted">
+              Le dossier sort de votre bannette et rejoint celle de l'agent choisi.
+            </p>
+            <label className="mt-4 block text-xs text-ink-muted" htmlFor="imputing-agent">
+              Agent destinataire
+            </label>
+            <select
+              id="imputing-agent"
+              value={assignee}
+              onChange={(event) => setAssignee(event.target.value)}
+              className="mt-1 w-full rounded-md border border-line-strong bg-surface p-2 text-sm text-ink focus:border-mfp-green focus:outline-none"
+            >
+              <option value="">— Sélectionner —</option>
+              {candidates.map((token) => (
+                <option key={token.identity} value={token.identity}>
+                  {token.role} · {token.identity}
+                </option>
+              ))}
+            </select>
+            {agents.error != null && (
+              <p className="mt-2 text-xs text-mfp-orange">
+                Annuaire indisponible : saisissez l'identité à la main.
+              </p>
+            )}
+            {agents.error != null && (
+              <input
+                value={assignee}
+                onChange={(event) => setAssignee(event.target.value)}
+                placeholder="émetteur:dev-rôle"
+                className="mt-2 w-full rounded-md border border-line-strong bg-surface p-2 font-mono text-xs text-ink focus:border-mfp-green focus:outline-none"
+              />
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setImputing(null)}
+                className="rounded-md border border-line-strong px-3 py-1.5 text-sm text-ink hover:bg-surface-muted"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={assignee === '' || transition.isPending}
+                onClick={confirmImputation}
+                className="rounded-md bg-mfp-green px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {imputing.ui?.label ?? 'Imputer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Panel>
   )
 }

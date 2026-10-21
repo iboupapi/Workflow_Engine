@@ -1,0 +1,27 @@
+# ==============================================================================
+# Profil `prod` : socle de production du moteur.
+# Aucun secret n'a de valeur par défaut ici : une variable absente empêche le
+# démarrage plutôt que de laisser tourner une configuration incomplète.
+#
+# Garde-fou vérifié au démarrage (SecurityGuardrail) :
+#   - auth.jwt.issuers non vide ;
+#   - chaque émetteur déclare EXACTEMENT UNE source de clés, et hmac-secret est
+#     INTERDIT : utiliser jwks-uri (annuaire/portail) ou public-key-pem (RS256) ;
+#   - nom d'émetteur en minuscules/chiffres/tirets (préfixe d'identité SEC-03) ;
+#   - chaque entrée de auth.admin.subjects est préfixée « nomEmetteur:identifiant »,
+#     cite un émetteur configuré et, si auth.admin.allowed-issuers est renseigné,
+#     un émetteur autorisé.
+#
+# Démarrage : SPRING_PROFILES_ACTIVE=prod (profil explicite exigé).
+# ==============================================================================
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}

@@ -346,6 +346,29 @@ class WorkflowRejectTargetsTest {
         assertThat(rejected.getAssigneeId()).isEqualTo("chef-01");
     }
 
+    @Test
+    void ordinaryTransition_shouldClearThePreviousAssignment() {
+        givenCircuit("CLR_" + unique(), false);
+
+        WorkflowInstance instance =
+                executionService.startWorkflow(lastKey, "chef-01", null, "A");
+        executionService.executeTransition(instance.getId(), "AVANCER", "chef-01", null, null);
+        executionService.executeTransition(instance.getId(), "IMPUTER", "chef-01", null,
+                Map.of("assignee", "agent-09"));
+        assertThat(instances.findById(instance.getId()).orElseThrow().getAssigneeId())
+                .isEqualTo("agent-09");
+
+        WorkflowInstance moved =
+                executionService.executeTransition(instance.getId(), "AVANCER", "agent-09", null, null);
+
+        assertThat(moved.getCurrentStepKey()).isEqualTo("C");
+        assertThat(moved.getAssigneeId()).isNull();
+        assertThat(histories.findByInstanceIdOrderByTimestampAsc(instance.getId()))
+                .filteredOn(h -> "AVANCER".equals(h.getAction()) && "C".equals(h.getToStep()))
+                .singleElement()
+                .satisfies(h -> assertThat(h.getToActorId()).isNull());
+    }
+
     private void newTransition(WorkflowStep source, String action, String target) {
         newTransition(source, action, target, false);
     }

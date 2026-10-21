@@ -84,13 +84,22 @@ class WorkflowReadServiceTest {
     }
 
     @Test
-    void assignee_shouldReadButRoleColleagueShouldNot() {
+    void assignedDossier_shouldStayReadableByTheRoleButOutOfItsInbox() {
         UUID id = givenInstanceAt("S1", "alice");
         assign(id, "bob");
 
         assertThat(readService.visibleOrThrow(id, BOB).getAssigneeId()).isEqualTo("bob");
-        // Dossier imputé : invisible pour les collègues du rôle (comportement décidé v1).
-        assertThatThrownBy(() -> readService.visibleOrThrow(id, new Viewer("zoe", Set.of("R1"), false)))
+        // Suivi du travail délégué : le collègue de rôle garde la consultation directe...
+        Viewer zoe = new Viewer("zoe", Set.of("R1"), false);
+        assertThat(readService.visibleOrThrow(id, zoe).getId()).isEqualTo(id);
+        assertThat(readService.history(id, zoe)).isNotEmpty();
+        // ...mais le dossier imputé à un autre sort de sa bannette.
+        Page<WorkflowInstance> inbox = readService.search(
+                zoe, new SearchCriteria(InstanceView.INBOX, null, null, null, null),
+                PageRequest.of(0, 20));
+        assertThat(inbox.getContent()).extracting(WorkflowInstance::getId).doesNotContain(id);
+        // Un rôle étranger à l'étape reste sans accès.
+        assertThatThrownBy(() -> readService.visibleOrThrow(id, DAVE))
                 .isInstanceOf(WorkflowInstanceNotFoundException.class);
         // L'initiateur garde l'accès.
         assertThat(readService.visibleOrThrow(id, ALICE).getId()).isEqualTo(id);
@@ -219,6 +228,51 @@ class WorkflowReadServiceTest {
     }
 
     @Test
+    void actions_shouldExposeConfiguredButtonAndFallBackToDefaults() {
+        String key = "UI_" + unique();
+        WorkflowDefinition definition = new WorkflowDefinition();
+        definition.setKey(key);
+        definition.setVersion(1);
+        definition.setName("Circuit boutons " + key);
+        definition = definitions.save(definition);
+
+        WorkflowStep start = newStep(definition, "S1", StepType.START, List.of("R1"));
+        newStep(definition, "S2", StepType.TASK, List.of("R2"));
+        newStep(definition, "FIN", StepType.END, null);
+        WorkflowTransition configured = new WorkflowTransition();
+        configured.setSourceStep(start);
+        configured.setAction("REJET_USAGER");
+        configured.setTargetStepKey("S2");
+        configured.setUiConfig(Map.of(
+                "label", "Demander correction",
+                "tone", "warning",
+                "confirm", "Renvoyer au citoyen ?",
+                "comment", Map.of("required", true,
+                        "choices", List.of("Pièce illisible", "Information manquante"))));
+        transitions.save(configured);
+        newTransition(start, "VALIDER", "S2");
+
+        UUID instance = executionService.startWorkflow(key, "alice", null, "S1").getId();
+
+        assertThat(readService.possibleActions(instance, ALICE))
+                .extracting(option -> option.action() + ":" + option.ui().label()
+                        + ":" + option.ui().tone())
+                .containsExactly(
+                        "REJET_USAGER:Demander correction:warning",
+                        "VALIDER:Valider:success");
+        WorkflowReadService.ActionOption rejected = readService.possibleActions(instance, ALICE)
+                .stream()
+                .filter(option -> "REJET_USAGER".equals(option.action()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(rejected.ui().confirm()).isEqualTo("Renvoyer au citoyen ?");
+        assertThat(rejected.ui().commentRequired()).isTrue();
+        assertThat(rejected.ui().commentChoices())
+                .containsExactly("Pièce illisible", "Information manquante");
+        assertThat(rejected.ui().imputation()).isFalse();
+    }
+
+    @Test
     void actions_shouldListStepActionsAndBeEmptyWhenCompleted() {
         UUID active = givenInstanceAt("S1", "alice");
         assertThat(readService.possibleActions(active, ALICE))
@@ -231,6 +285,56 @@ class WorkflowReadServiceTest {
         assertThat(instances.findById(done).orElseThrow().getStatus())
                 .isEqualTo(InstanceStatus.COMPLETED);
         assertThat(readService.possibleActions(done, ALICE)).isEmpty();
+    }
+
+    @Test
+    void actions_shouldBeEmptyWhenTheStepDeclaresNoOwnerRole() {
+        // Circuit importǸ sans owners (cas rǸel d'une dǸfinition incompl��te) : l'interface ne
+        // doit proposer aucune action, car l'exǸcution refuserait tout (403).
+        String key = "NOOWNER_" + unique();
+        WorkflowDefinition definition = new WorkflowDefinition();
+        definition.setKey(key);
+        definition.setVersion(1);
+        definition.setName("Circuit sans responsable " + key);
+        definition = definitions.save(definition);
+        WorkflowStep start = newStep(definition, "S1", StepType.START, null);
+        newStep(definition, "S2", StepType.TASK, List.of("R1"));
+        newTransition(start, "TRANSMETTRE", "S2");
+        WorkflowInstance instance = executionService.startWorkflow(key, "alice", null, "S1");
+
+        assertThat(readService.possibleActions(instance.getId(), ALICE)).isEmpty();
+    }
+
+    @Test
+    void actions_shouldHideTransitionsWhoseConditionIsFalse() {
+        String key = "COND_" + unique();
+        WorkflowDefinition definition = new WorkflowDefinition();
+        definition.setKey(key);
+        definition.setVersion(1);
+        definition.setName("Circuit conditionnel " + key);
+        definition = definitions.save(definition);
+        WorkflowStep start = newStep(definition, "S1", StepType.START, List.of("R1"));
+        newStep(definition, "S2", StepType.TASK, List.of("R2"));
+        newStep(definition, "FIN", StepType.END, null);
+        newTransition(start, "VALIDER", "S2", "#variables['circuit'] == 'COURT'");
+
+        WorkflowInstance longCircuit = executionService.startWorkflow(
+                key, "alice", Map.of("circuit", "LONG"), "S1");
+        assertThat(readService.possibleActions(longCircuit.getId(), ALICE)).isEmpty();
+
+        WorkflowInstance shortCircuit = executionService.startWorkflow(
+                key, "alice", Map.of("circuit", "COURT"), "S1");
+        assertThat(readService.possibleActions(shortCircuit.getId(), ALICE))
+                .extracting(WorkflowReadService.ActionOption::action)
+                .containsExactly("VALIDER");
+    }
+
+    @Test
+    void actions_shouldBeEmptyForAnAdministrator() {
+        UUID id = givenInstanceAt("S1", "alice");
+
+        // L'administrateur consulte mais ne valide jamais : aucune action à lui proposer.
+        assertThat(readService.possibleActions(id, ADMIN)).isEmpty();
     }
 
     @Test
@@ -251,6 +355,36 @@ class WorkflowReadServiceTest {
         // Un rôle étranger reste exclu (404, aucune fuite d'existence).
         assertThatThrownBy(() -> readService.visibleOrThrow(
                         advanced.getId(), new Viewer("zoe", Set.of("R9"), false)))
+                .isInstanceOf(WorkflowInstanceNotFoundException.class);
+    }
+
+    @Test
+    void completedDossier_shouldRemainReadableByRoleOfTraversedStep() {
+        String key = "CLOS_" + unique();
+        givenCircuit(key);
+        WorkflowInstance instance = executionService.startWorkflow(key, "other-agent", null, "S1");
+        instance = executionService.executeTransition(
+                instance.getId(), "GO", "other-agent", null, null);
+        instance = executionService.executeTransition(
+                instance.getId(), "GO", "other-agent", null, null);
+        assertThat(instance.getStatus()).isEqualTo(InstanceStatus.COMPLETED);
+        UUID closedId = instance.getId();
+
+        // R1 (S1) et R2 (S2) ont traversé le dossier : l'acte clos reste consultable.
+        assertThat(readService.visibleOrThrow(closedId, BOB).getId()).isEqualTo(closedId);
+        assertThat(readService.visibleOrThrow(closedId, DAVE).getId()).isEqualTo(closedId);
+        assertThat(readService.history(closedId, BOB)).isNotEmpty();
+        // La boîte collective, elle, ne contient que les dossiers actifs.
+        assertThat(readService.search(
+                        BOB,
+                        new SearchCriteria(InstanceView.INBOX, null, null, null, null),
+                        PageRequest.of(0, 20))
+                .getContent())
+                .extracting(WorkflowInstance::getId)
+                .doesNotContain(closedId);
+        // Un rôle étranger reste exclu (404, aucune fuite d'existence).
+        assertThatThrownBy(() -> readService.visibleOrThrow(
+                        closedId, new Viewer("zoe", Set.of("R9"), false)))
                 .isInstanceOf(WorkflowInstanceNotFoundException.class);
     }
 
@@ -307,10 +441,20 @@ class WorkflowReadServiceTest {
     }
 
     private void newTransition(WorkflowStep source, String action, String target) {
+        newTransition(source, action, target, null);
+    }
+
+    private void newTransition(WorkflowStep source, String action, String target, String condition) {
+        newTransitionReturning(source, action, target, condition);
+    }
+
+    private WorkflowTransition newTransitionReturning(
+            WorkflowStep source, String action, String target, String condition) {
         WorkflowTransition transition = new WorkflowTransition();
         transition.setSourceStep(source);
         transition.setAction(action);
         transition.setTargetStepKey(target);
-        transitions.save(transition);
+        transition.setConditionExpression(condition);
+        return transitions.save(transition);
     }
 }

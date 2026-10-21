@@ -44,7 +44,7 @@ public class DevTokenService {
 
     /** Un jeton par rôle moteur déclaré dans la correspondance de l'émetteur dev. */
     public List<DevToken> allTokens(String direction, String bureau) {
-        return issuer().roleMapping().keySet().stream()
+        return issuer().properties().roleMapping().keySet().stream()
                 .sorted()
                 .map(role -> token(role, direction, bureau))
                 .toList();
@@ -52,7 +52,8 @@ public class DevTokenService {
 
     /** Jeton pour un rôle moteur ; 400 si le rôle n'est pas déclaré (refus explicite). */
     public DevToken token(String role, String direction, String bureau) {
-        JwtProperties.IssuerProperties issuer = issuer();
+        DevIssuer dev = issuer();
+        JwtProperties.IssuerProperties issuer = dev.properties();
         List<String> tokenRoles = issuer.roleMapping().get(role);
         if (tokenRoles == null) {
             throw new WorkflowValidationException("Rôle '" + role + "' inconnu de l'émetteur "
@@ -62,7 +63,9 @@ public class DevTokenService {
         String subject = "dev-" + role.toLowerCase(Locale.ROOT);
         Instant expiresAt = Instant.now().plus(LIFETIME);
         String token = sign(issuer, subject, tokenRoles, direction, bureau, expiresAt);
-        return new DevToken(role, subject, token, expiresAt);
+        // Identité CERTIFIÉE (SEC-03) : nom de l'émetteur + sujet, telle que la console doit
+        // la désigner dans une imputation.
+        return new DevToken(role, subject, dev.name() + ":" + subject, token, expiresAt);
     }
 
     /**
@@ -70,19 +73,19 @@ public class DevTokenService {
      * croissante, pour un choix déterministe). 409 si aucun n'est configuré : le profil
      * dev a été démarré sans émetteur de test.
      */
-    private JwtProperties.IssuerProperties issuer() {
+    private DevIssuer issuer() {
         return properties.issuers() == null
                 ? noIssuer()
                 : properties.issuers().entrySet().stream()
                         .filter(entry -> entry.getValue().hmacSecret() != null
                                 && !entry.getValue().hmacSecret().isBlank())
                         .sorted(Map.Entry.comparingByKey())
-                        .map(Map.Entry::getValue)
+                        .map(entry -> new DevIssuer(entry.getKey(), entry.getValue()))
                         .findFirst()
                         .orElseGet(DevTokenService::noIssuer);
     }
 
-    private static JwtProperties.IssuerProperties noIssuer() {
+    private static DevIssuer noIssuer() {
         throw new WorkflowConflictException("Aucun émetteur HMAC de développement configuré "
                 + "(auth.jwt.issuers.<nom>.hmac-secret alimenté par TEST_ISSUER_SECRET).");
     }
@@ -120,7 +123,12 @@ public class DevTokenService {
         }
     }
 
+    /** Émetteur de développement retenu : nom de configuration (préfixe d'identité) et réglages. */
+    private record DevIssuer(String name, JwtProperties.IssuerProperties properties) {
+    }
+
     /** Jeton émis pour un rôle moteur (structure exposée à la console). */
-    public record DevToken(String role, String subject, String token, Instant expiresAt) {
+    public record DevToken(
+            String role, String subject, String identity, String token, Instant expiresAt) {
     }
 }

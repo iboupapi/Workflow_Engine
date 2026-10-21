@@ -52,6 +52,20 @@ workflow:
     max-size-bytes: ${WORKFLOW_ATTACHMENTS_MAX_BYTES:5242880}
     allowed-mime-types: ${WORKFLOW_ATTACHMENTS_TYPES:application/pdf,image/png,image/jpeg,text/plain}
     directory: ${WORKFLOW_ATTACHMENTS_DIR:${java.io.tmpdir}/workflow-attachments}
+  documents:
+    # FRM-06 : document final (PDF numéroté) produit à la clôture du dossier.
+    # « number-scope » forme le segment périmètre du numéro (ACT-2026-DGFP-0042) ; il est
+    # remplacé, dossier par dossier, par la direction de portée du dossier si elle existe.
+    number-scope: ${WORKFLOW_DOCUMENTS_SCOPE:DGFP}
+    ministry: ${WORKFLOW_DOCUMENTS_MINISTRY:Ministère de la Fonction Publique}
+    country: ${WORKFLOW_DOCUMENTS_COUNTRY:République du Sénégal}
+  identity:
+    # SEC-03 (transition) : les identités écrites sont TOUJOURS complètes
+    # ("nomEmetteur:sub"). Cette date (incluse) est la date de retrait du rapprochement
+    # des identifiants nus des dossiers antérieurs au préfixe — en lecture (initiateur,
+    # personne désignée) et pour le plafond de dossiers actifs. Vide = aucun rapprochement
+    # (refus par défaut) ; l'historique n'est jamais réécrit.
+    legacy-format-until: ${WORKFLOW_LEGACY_IDENTITY_UNTIL:}
 
 management:
   # Supervision minimale (recette 12.8) : seul l'état de santé est exposé,
@@ -81,6 +95,10 @@ auth:
     # administre et supervise ; il ne valide JAMAIS une étape (le rôle réservé ADMIN est
     # refusé dans owners).
     subjects: ${ADMIN_SUBJECTS:}
+    # Émetteurs habilités à porter des administrateurs (ex. "agents"). Vide = tout émetteur
+    # configuré ; dès que la liste est renseignée, un administrateur nommé sur un autre
+    # émetteur (ex. "usagers:...") empêche le démarrage (SEC-03, SecurityGuardrail).
+    allowed-issuers: ${ADMIN_ALLOWED_ISSUERS:}
   jwt:
     # Émetteurs JWT configurés (recette §2) : vide = aucun jeton accepté.
     # Chaque émetteur peut déclarer une correspondance role-mapping

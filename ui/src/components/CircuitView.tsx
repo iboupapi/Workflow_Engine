@@ -45,7 +45,9 @@ function buildGraph(definition: DefinitionView): { nodes: Node<StepNodeData>[]; 
     const current = queue.shift() as string
     const currentDepth = depth.get(current) ?? 0
     for (const next of outgoing.get(current) ?? []) {
-      if ((depth.get(next) ?? -1) < currentDepth + 1) {
+      // Un circuit peut contenir des boucles (rejet, correction) : ne visiter chaque
+      // etape qu'une fois, sinon la profondeur croit indefiniment.
+      if (!depth.has(next)) {
         depth.set(next, currentDepth + 1)
         queue.push(next)
       }

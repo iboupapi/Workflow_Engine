@@ -3,8 +3,13 @@ package sn.gouv.mfp.workflow.web.security;
 import com.nimbusds.jwt.JWTParser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,10 +44,12 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
  * <p>
  * L'émetteur est lu SANS vérification dans la revendication {@code iss}, puis le jeton
  * est vérifié contre la configuration de CET émetteur. Émetteur inconnu ou jeton
- * illisible : 401, sans accès au moteur.
+ * illisible : 401, sans accès au moteur. La cohérence de la configuration (une seule
+ * source de clés par émetteur, nom d'émetteur valide, administrateurs préfixés) est
+ * vérifiée au démarrage par {@link SecurityGuardrail}.
  */
 @Configuration
-@EnableConfigurationProperties({JwtProperties.class, AdminProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, AdminProperties.class, IdentityProperties.class})
 public class JwtAuthConfig {
 
     private final BearerTokenResolver bearerResolver = new DefaultBearerTokenResolver();
@@ -162,11 +169,14 @@ public class JwtAuthConfig {
     }
 
     private NimbusJwtDecoder decoder(String name, JwtProperties.IssuerProperties issuer) {
-        boolean hasHmac = issuer.hmacSecret() != null && !issuer.hmacSecret().isBlank();
-        boolean hasJwks = issuer.jwksUri() != null && !issuer.jwksUri().isBlank();
-        if (hasHmac == hasJwks) {
+        boolean hasHmac = present(issuer.hmacSecret());
+        boolean hasJwks = present(issuer.jwksUri());
+        boolean hasPem = present(issuer.publicKeyPem());
+        int sources = (hasHmac ? 1 : 0) + (hasJwks ? 1 : 0) + (hasPem ? 1 : 0);
+        if (sources != 1) {
             throw new IllegalArgumentException("Émetteur '" + name + "' : déclarer EXACTEMENT "
-                    + "UNE source de clés (hmac-secret pour le test local, jwks-uri sinon).");
+                    + "UNE source de clés (hmac-secret pour le test local, jwks-uri ou "
+                    + "public-key-pem sinon).");
         }
         if (issuer.issuer() == null || issuer.issuer().isBlank()
                 || issuer.audience() == null || issuer.audience().isBlank()) {
@@ -178,6 +188,33 @@ public class JwtAuthConfig {
                             issuer.hmacSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
                     .build();
         }
+        if (hasPem) {
+            return NimbusJwtDecoder.withPublicKey(rsaPublicKey(name, issuer.publicKeyPem()))
+                    .build();
+        }
         return NimbusJwtDecoder.withJwkSetUri(issuer.jwksUri()).build();
+    }
+
+    /**
+     * Décode une clé publique RSA au format PEM X.509 ({@code SubjectPublicKeyInfo}).
+     * Les en-têtes PEM sont facultatifs : seuls les caractères Base64 sont retenus.
+     */
+    static RSAPublicKey rsaPublicKey(String name, String pem) {
+        String base64 = pem
+                .replaceAll("-----BEGIN [A-Z ]+-----", "")
+                .replaceAll("-----END [A-Z ]+-----", "")
+                .replaceAll("\\s", "");
+        try {
+            byte[] der = Base64.getDecoder().decode(base64);
+            return (RSAPublicKey) KeyFactory.getInstance("RSA")
+                    .generatePublic(new X509EncodedKeySpec(der));
+        } catch (IllegalArgumentException | GeneralSecurityException | ClassCastException e) {
+            throw new IllegalArgumentException("Émetteur '" + name
+                    + "' : clé publique PEM invalide (RSA attendu, format X.509).", e);
+        }
+    }
+
+    private static boolean present(String value) {
+        return value != null && !value.isBlank();
     }
 }

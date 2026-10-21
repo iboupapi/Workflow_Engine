@@ -24,6 +24,10 @@ export interface FormField {
   required: boolean
   /** Valeurs proposees par un `enum` (select et multiselect). */
   options: { value: string; label: string }[]
+  /** Types MIME ou extensions acceptes pour un depot (annotation `x-accept`). */
+  accept: string[]
+  /** Taille maximale d'un depot en octets (annotation `x-max-size-bytes`), ou null. */
+  maxSizeBytes: number | null
   property: JsonSchemaProperty
 }
 
@@ -66,8 +70,22 @@ function describe(
     widget: widgetOf(property, ui),
     required,
     options: optionsOf(property),
+    accept: acceptOf(property),
+    maxSizeBytes: maxSizeOf(property),
     property,
   }
+}
+
+function acceptOf(property: JsonSchemaProperty): string[] {
+  const raw = property['x-accept']
+  return Array.isArray(raw)
+    ? raw.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    : []
+}
+
+function maxSizeOf(property: JsonSchemaProperty): number | null {
+  const raw = property['x-max-size-bytes']
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : null
 }
 
 function widgetOf(property: JsonSchemaProperty, ui: UiSchemaField): FieldWidget {

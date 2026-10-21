@@ -56,6 +56,7 @@ public class RequestSubmissionService {
     private final FormSchemaValidationService schemaValidation;
     private final RequestFieldMappingService fieldMapping;
     private final WorkflowExecutionService executionService;
+    private final RequestRevisionService revisions;
 
     public RequestSubmissionService(
             RequestTypeRepository requestTypes,
@@ -63,13 +64,15 @@ public class RequestSubmissionService {
             RequestSubmissionRepository submissions,
             FormSchemaValidationService schemaValidation,
             RequestFieldMappingService fieldMapping,
-            WorkflowExecutionService executionService) {
+            WorkflowExecutionService executionService,
+            RequestRevisionService revisions) {
         this.requestTypes = requestTypes;
         this.versions = versions;
         this.submissions = submissions;
         this.schemaValidation = schemaValidation;
         this.fieldMapping = fieldMapping;
         this.executionService = executionService;
+        this.revisions = revisions;
     }
 
     /** Catalogue proposé à l'usager : types de demande publiés, triés par libellé (REQ-01). */
@@ -177,6 +180,7 @@ public class RequestSubmissionService {
         submission.setSubmittedAt(Instant.now());
         submission.setStatus(RequestSubmissionStatus.SUBMITTED);
         submission = submissions.save(submission);
+        revisions.recordInitial(submission);
 
         log.info("Demande {} soumise par '{}' sur '{}' v{} (dossier {})",
                 submission.getId(), author, typeKey, version.getVersion(), instance.getId());
@@ -201,6 +205,7 @@ public class RequestSubmissionService {
         draft.setSubmittedAt(Instant.now());
         draft.setStatus(RequestSubmissionStatus.SUBMITTED);
         submissions.save(draft);
+        revisions.recordInitial(draft);
 
         log.info("Brouillon {} soumis par '{}' (dossier {})", draft.getId(), author, instance.getId());
         return view(draft);

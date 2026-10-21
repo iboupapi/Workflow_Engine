@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Rocket } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, GitBranch, Pencil, Rocket } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   useAdminRequestType,
@@ -19,6 +19,15 @@ import { initialValues } from '../../lib/formSchema'
 import { requestTypeLabel, requestTypeTone } from '../../lib/status'
 import { SchemaForm } from '../SchemaForm'
 import { Badge, ErrorNote, Panel } from '../ui'
+import { FormBuilder } from './form-builder/FormBuilder'
+import {
+  compileForm,
+  emptyFormModel,
+  readForm,
+  validateModel,
+  type FormModel,
+} from './form-builder/schemaCompiler'
+import { WorkflowBuilder } from './workflow-builder/WorkflowBuilder'
 
 const INPUT =
   'rounded-md border border-line-strong bg-surface p-2 text-sm text-ink focus:border-mfp-green focus:outline-none disabled:opacity-60'
@@ -67,6 +76,13 @@ export function EserviceEditor({
   const [error, setError] = useState<unknown>(null)
   const [result, setResult] = useState<AdminRequestTypeView | null>(null)
   const [pending, setPending] = useState(false)
+  const [mode, setMode] = useState<'visual' | 'code'>('visual')
+  const [builderModel, setBuilderModel] = useState<FormModel | null>(null)
+  const [modeError, setModeError] = useState<string | null>(null)
+  const [builderTarget, setBuilderTarget] = useState<
+    { mode: 'create' } | { mode: 'edit'; key: string } | null
+  >(null)
+  const [builderNotice, setBuilderNotice] = useState<string | null>(null)
 
   const existing = detail.data ?? null
   const activeId = createdId ?? typeId
@@ -95,6 +111,47 @@ export function EserviceEditor({
   const fields = useMemo(() => previewFields(parsed), [parsed])
   const previewValues = previewEdited ?? initialValues(parsed.schema ?? undefined, null)
 
+  /*
+   * Modele du constructeur visuel. Tant que l'agent n'a rien modifie, il est derive du
+   * texte courant (schema repris) ; la premiere modification fige l'etat edite. Le mode
+   * Code reste la source de verite du texte : y revenir reconstruit le modele.
+   */
+  const initialModel = useMemo(() => readForm(parsed.schema, parsed.uiSchema), [parsed])
+  const model = builderModel ?? initialModel
+  const modelIssues = useMemo(() => validateModel(model), [model])
+  const visualBlocked = model.unsupported.length > 0
+
+  function applyModel(next: FormModel): void {
+    const compiled = compileForm(next)
+    setBuilderModel(next)
+    setJsonText(JSON.stringify(compiled.jsonSchema, null, 2))
+    setUiText(JSON.stringify(compiled.uiSchema, null, 2))
+    setModeError(null)
+  }
+
+  function switchToVisual(): void {
+    setModeError(null)
+    if (shownJson.trim() === '') {
+      setBuilderModel(emptyFormModel())
+      setMode('visual')
+      return
+    }
+    const candidate = parseSchemaText(shownJson, shownUi)
+    if (candidate.error !== null || candidate.schema === null) {
+      setModeError(candidate.error ?? 'Le JSON Schema n’est pas exploitable.')
+      return
+    }
+    const next = readForm(candidate.schema, candidate.uiSchema)
+    if (next.unsupported.length > 0) {
+      setModeError(
+        `Ce schéma contient des constructions que le mode visuel ne sait pas éditer sans perte : ${next.unsupported.join(' ; ')}. Restez en mode Code.`,
+      )
+      return
+    }
+    setBuilderModel(next)
+    setMode('visual')
+  }
+
   function createDraft(): void {
     setError(null)
     if (activeId) {
@@ -121,6 +178,17 @@ export function EserviceEditor({
     setError(null)
     if (!activeId) {
       setError(new Error('Créez d’abord le brouillon du type de demande.'))
+      return
+    }
+    if (mode === 'visual' && !visualBlocked && modelIssues.length > 0) {
+      const detail = modelIssues
+        .map((issue) =>
+          issue.index === null
+            ? issue.message
+            : `${model.fields[issue.index]?.label.trim() || 'Champ'} : ${issue.message}`,
+        )
+        .join(' ; ')
+      setError(new Error(`Corrigez le formulaire avant de publier : ${detail}`))
       return
     }
     if (parsed.error !== null || parsed.schema === null) {
@@ -180,6 +248,25 @@ export function EserviceEditor({
             <Badge tone={requestTypeTone(result.status)}>{requestTypeLabel(result.status)}</Badge>
           </dd>
         </dl>
+      </Panel>
+    )
+  }
+
+  if (builderTarget) {
+    return (
+      <Panel title="Workflow Studio">
+        <WorkflowBuilder
+          target={builderTarget}
+          onClose={() => setBuilderTarget(null)}
+          onImported={(imported) => {
+            setCircuit(imported.key)
+            setMapping({})
+            setBuilderNotice(
+              `Circuit ${imported.key} importé en version ${imported.version}. Il est sélectionné pour ce type de demande.`,
+            )
+            setBuilderTarget(null)
+          }}
+        />
       </Panel>
     )
   }
@@ -294,7 +381,7 @@ export function EserviceEditor({
       )}
 
       {step === 2 && (
-        <div className="grid max-w-2xl gap-4">
+        <div className="grid max-w-4xl gap-4">
           <label className="grid gap-1 text-sm">
             <span className="text-ink-muted">Circuit qui traitera les demandes</span>
             <select
@@ -316,6 +403,36 @@ export function EserviceEditor({
               ))}
             </select>
           </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBuilderTarget({ mode: 'create' })}
+              className={BUTTON}
+            >
+              <GitBranch className="h-4 w-4" /> Créer un circuit
+            </button>
+            {shownCircuit !== '' && (
+              <button
+                type="button"
+                onClick={() => setBuilderTarget({ mode: 'edit', key: shownCircuit })}
+                className={BUTTON}
+              >
+                <Pencil className="h-4 w-4" /> Modifier ce circuit
+              </button>
+            )}
+            <span className="text-xs text-ink-muted">
+              Le studio visuel compile le circuit en YAML et crée une nouvelle version à
+              l’import.
+            </span>
+          </div>
+
+          {builderNotice && (
+            <p className="rounded-md border border-mfp-green bg-mfp-green/10 px-3 py-2 text-xs text-mfp-green">
+              {builderNotice}
+            </p>
+          )}
+
           <ErrorNote error={circuits.error} />
 
           {shownCircuit === '' && (
@@ -400,50 +517,127 @@ export function EserviceEditor({
       )}
 
       {step === 3 && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="grid content-start gap-4">
-            <label className="grid gap-1 text-sm">
-              <span className="text-ink-muted">JSON Schema 2020-12 du formulaire</span>
-              <textarea
-                value={shownJson}
-                disabled={busy}
-                rows={14}
-                spellCheck={false}
-                placeholder={SCHEMA_PLACEHOLDER}
-                onChange={(event) => setJsonText(event.target.value)}
-                className={`${INPUT} font-mono text-xs`}
-              />
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-md border border-line-strong p-0.5">
+                <button
+                  type="button"
+                  aria-pressed={mode === 'visual'}
+                  onClick={switchToVisual}
+                  className={
+                    mode === 'visual'
+                      ? 'rounded bg-mfp-green px-2.5 py-1 text-xs font-medium text-white'
+                      : 'rounded px-2.5 py-1 text-xs text-ink hover:bg-surface-muted'
+                  }
+                >
+                  Visuel
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'code'}
+                  onClick={() => {
+                    setMode('code')
+                    setModeError(null)
+                  }}
+                  className={
+                    mode === 'code'
+                      ? 'rounded bg-mfp-green px-2.5 py-1 text-xs font-medium text-white'
+                      : 'rounded px-2.5 py-1 text-xs text-ink hover:bg-surface-muted'
+                  }
+                >
+                  Code
+                </button>
+              </div>
+              <p className="text-xs text-ink-muted">
+                Le mode visuel compile le JSON Schema 2020-12 ; le mode Code édite le texte
+                source.
+              </p>
+            </div>
 
-            <label className="grid gap-1 text-sm">
-              <span className="text-ink-muted">UI Schema (ordre et libellés, facultatif)</span>
-              <textarea
-                value={shownUi}
-                disabled={busy}
-                rows={4}
-                spellCheck={false}
-                placeholder={UI_SCHEMA_PLACEHOLDER}
-                onChange={(event) => setUiText(event.target.value)}
-                className={`${INPUT} font-mono text-xs`}
-              />
-            </label>
+            <ErrorNote error={modeError !== null ? new Error(modeError) : null} />
 
-            <ErrorNote error={parsed.error ? new Error(parsed.error) : null} />
+            {mode === 'visual' ? (
+              visualBlocked ? (
+                <div className="grid gap-2 rounded-md border border-mfp-yellow bg-mfp-yellow/25 px-3 py-2 text-xs text-ink">
+                  <p className="font-medium">Schéma avancé : édition visuelle désactivée.</p>
+                  <p>
+                    Constructions non prises en charge : {model.unsupported.join(' ; ')}. Le
+                    mode visuel ne peut pas les modifier sans perte ; utilisez le mode Code.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('code')
+                      setModeError(null)
+                    }}
+                    className="w-fit rounded-md border border-line-strong bg-surface px-2 py-1 text-xs text-ink hover:bg-surface-muted"
+                  >
+                    Passer en mode Code
+                  </button>
+                </div>
+              ) : (
+                <FormBuilder
+                  model={model}
+                  issues={modelIssues}
+                  disabled={busy}
+                  onChange={applyModel}
+                />
+              )
+            ) : (
+              <>
+                <label className="grid gap-1 text-sm">
+                  <span className="text-ink-muted">JSON Schema 2020-12 du formulaire</span>
+                  <textarea
+                    value={shownJson}
+                    disabled={busy}
+                    rows={14}
+                    spellCheck={false}
+                    placeholder={SCHEMA_PLACEHOLDER}
+                    onChange={(event) => setJsonText(event.target.value)}
+                    className={`${INPUT} font-mono text-xs`}
+                  />
+                </label>
+
+                <label className="grid gap-1 text-sm">
+                  <span className="text-ink-muted">UI Schema (ordre et libellés, facultatif)</span>
+                  <textarea
+                    value={shownUi}
+                    disabled={busy}
+                    rows={4}
+                    spellCheck={false}
+                    placeholder={UI_SCHEMA_PLACEHOLDER}
+                    onChange={(event) => setUiText(event.target.value)}
+                    className={`${INPUT} font-mono text-xs`}
+                  />
+                </label>
+
+                <ErrorNote error={parsed.error ? new Error(parsed.error) : null} />
+              </>
+            )}
+
             <ErrorNote error={error} />
 
-            <div className="flex gap-2 border-t border-line pt-4">
-              <button type="button" onClick={() => setStep(2)} disabled={busy} className={BUTTON}>
-                <ArrowLeft className="h-4 w-4" /> Précédent
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void publish()}
-                className="flex items-center gap-1.5 rounded-md bg-mfp-green px-4 py-2 text-sm font-medium text-white hover:bg-mfp-green/90 disabled:opacity-50"
-              >
-                <Rocket className="h-4 w-4" />
-                {pending ? 'Publication…' : existing ? 'Publier la nouvelle version' : 'Publier'}
-              </button>
+            <div className="grid gap-2 border-t border-line pt-4">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setStep(2)} disabled={busy} className={BUTTON}>
+                  <ArrowLeft className="h-4 w-4" /> Précédent
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || (mode === 'visual' && !visualBlocked && modelIssues.length > 0)}
+                  onClick={() => void publish()}
+                  className="flex items-center gap-1.5 rounded-md bg-mfp-green px-4 py-2 text-sm font-medium text-white hover:bg-mfp-green/90 disabled:opacity-50"
+                >
+                  <Rocket className="h-4 w-4" />
+                  {pending ? 'Publication…' : existing ? 'Publier la nouvelle version' : 'Publier'}
+                </button>
+              </div>
+              {mode === 'visual' && !visualBlocked && modelIssues.length > 0 && (
+                <p className="text-xs text-mfp-red">
+                  Corrigez les champs signalés avant de publier.
+                </p>
+              )}
             </div>
 
             {existing && (
@@ -462,7 +656,8 @@ export function EserviceEditor({
             <div className="rounded-lg border border-line bg-surface p-4">
               {parsed.error !== null ? (
                 <p className="text-sm text-ink-muted">
-                  L’aperçu apparaîtra dès que le JSON Schema sera exploitable.
+                  L’aperçu apparaîtra dès que le formulaire comportera au moins un champ
+                  exploitable.
                 </p>
               ) : (
                 <SchemaForm

@@ -12,6 +12,55 @@ import { Badge, ErrorNote } from './ui'
  */
 const ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.zip,.txt'
 
+const MIME_LABELS: Record<string, string> = {
+  'application/pdf': 'PDF',
+  'image/png': 'PNG',
+  'image/jpeg': 'JPEG',
+  'image/gif': 'GIF',
+  'application/zip': 'ZIP',
+  'text/plain': 'texte',
+}
+
+function acceptLabel(rule: string): string {
+  return MIME_LABELS[rule.toLowerCase()] ?? rule
+}
+
+/** Regle `x-accept` : MIME exact, famille `image/*` ou extension `.pdf`. */
+function matchesAccept(file: File, accept: string[]): boolean {
+  if (accept.length === 0) {
+    return true
+  }
+  const type = file.type.toLowerCase()
+  const name = file.name.toLowerCase()
+  return accept.some((raw) => {
+    const rule = raw.trim().toLowerCase()
+    if (rule === '') {
+      return false
+    }
+    if (rule.startsWith('.')) {
+      return name.endsWith(rule)
+    }
+    // Type inconnu du navigateur : le serveur sniffra le contenu, on ne bloque pas ici.
+    if (type === '') {
+      return true
+    }
+    if (rule.endsWith('/*')) {
+      return type.startsWith(rule.slice(0, -1))
+    }
+    return type === rule
+  })
+}
+
+function fileProblem(file: File, accept: string[], maxSizeBytes: number | null): string | null {
+  if (!matchesAccept(file, accept)) {
+    return `Format non accepté pour ce champ : ${file.type || file.name}.`
+  }
+  if (maxSizeBytes !== null && file.size > maxSizeBytes) {
+    return `Fichier trop volumineux : ${formatBytes(file.size)} (maximum ${formatBytes(maxSizeBytes)}).`
+  }
+  return null
+}
+
 /**
  * Depot d'une piece jointe (FRM-05) : glisser-deposer ou selecteur, avec le verdict du
  * controle sanitaire affiche des la reponse du serveur (analyse en cours, verifiee,
@@ -38,15 +87,38 @@ export function FileFieldInput({
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [hovering, setHovering] = useState(false)
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  function deliver(file: File): void {
+    const problem = fileProblem(file, field.accept, field.maxSizeBytes)
+    setLocalError(problem)
+    if (problem === null) {
+      onFile(file)
+    }
+  }
 
   function dropped(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault()
     setHovering(false)
     const file = event.dataTransfer.files.item(0)
     if (file) {
-      onFile(file)
+      deliver(file)
     }
   }
+
+  const restriction =
+    field.accept.length > 0 || field.maxSizeBytes !== null
+      ? [
+          field.accept.length > 0
+            ? `Formats : ${field.accept.map(acceptLabel).join(', ')}`
+            : null,
+          field.maxSizeBytes !== null
+            ? `${formatBytes(field.maxSizeBytes)} maximum`
+            : null,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(' · ')
+      : null
 
   return (
     <div className="grid gap-2 text-sm">
@@ -71,13 +143,13 @@ export function FileFieldInput({
         <input
           ref={input}
           type="file"
-          accept={ACCEPT}
+          accept={field.accept.length > 0 ? field.accept.join(',') : ACCEPT}
           disabled={disabled}
           className="hidden"
           onChange={(event) => {
             const file = event.target.files?.item(0)
             if (file) {
-              onFile(file)
+              deliver(file)
             }
             event.target.value = ''
           }}
@@ -99,6 +171,10 @@ export function FileFieldInput({
           ou déposez le fichier ici · PDF, PNG, JPEG, GIF, ZIP ou texte
         </span>
       </div>
+
+      {restriction !== null && (
+        <span className="text-xs text-ink-muted">{restriction}</span>
+      )}
 
       {attachment && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-line bg-surface px-3 py-2">
@@ -130,7 +206,7 @@ export function FileFieldInput({
         </span>
       )}
 
-      <ErrorNote error={error} />
+      <ErrorNote error={localError !== null ? new Error(localError) : error} />
     </div>
   )
 }

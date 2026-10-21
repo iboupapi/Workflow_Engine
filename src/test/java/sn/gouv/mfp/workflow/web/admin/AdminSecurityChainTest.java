@@ -36,7 +36,10 @@ import sn.gouv.mfp.workflow.web.JwtTestTokens;
     "auth.jwt.issuers.usagers.hmac-secret=jeton-test-local-32-octets-min!!",
     "auth.jwt.issuers.usagers.roles-claim=roles",
     // Administrateur nommé : identité PRÉFIXÉE par l'émetteur (SEC-03).
-    "auth.admin.subjects=test:admin-01"
+    "auth.admin.subjects=test:admin-01",
+    // Seul l'émetteur d'agents peut porter des administrateurs : un jeton de l'émetteur
+    // « usagers » ne peut jamais être administrateur (SEC-03, allowlist).
+    "auth.admin.allowed-issuers=test"
 })
 class AdminSecurityChainTest {
 

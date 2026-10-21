@@ -109,13 +109,13 @@ public class WorkflowController {
         String initiatorId = request != null ? request.initiatorId() : null;
         String startStepKey = request != null ? request.startStepKey() : null;
         Viewer viewer = Viewer.from(authentication);
-        authorizationService.authorizeStart(
+        String effectiveStartStep = authorizationService.authorizeStart(
                 definitionKey, startStepKey, viewer, variables != null ? variables : Map.of());
         WorkflowInstance instance = executionService.startWorkflow(
                 definitionKey,
                 requestActor.resolve(authentication, initiatorId),
                 variables,
-                startStepKey,
+                effectiveStartStep,
                 viewer.direction(),
                 viewer.bureau(),
                 viewer.roles());

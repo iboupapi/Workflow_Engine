@@ -193,6 +193,8 @@ public class WorkflowDefinitionLoaderService {
                     ? new ArrayList<>(stepDto.requiredDataOnValidate())
                     : null);
             step.setOwners(stepDto.owners() != null ? new ArrayList<>(stepDto.owners()) : null);
+            step.setScopeConfig(StepScopeConfig.canonical(
+                    stepDto.scope(), declaredVars, stepDto.key()));
             savedSteps.put(stepDto.key(), steps.save(step));
         }
 
@@ -205,6 +207,7 @@ public class WorkflowDefinitionLoaderService {
             transition.setTargetStepKey(transDto.target());
             transition.setConditionExpression(canonicalConditions.get(transDto));
             transition.setSetsHandler(Boolean.TRUE.equals(transDto.setsHandler()));
+            transition.setUiConfig(TransitionUiConfig.persisted(transDto.ui()));
             transitions.save(transition);
             transitionCount++;
         }
@@ -359,6 +362,11 @@ public class WorkflowDefinitionLoaderService {
             }
             validateVariableType(variable);
         }
+        // Studio no-code : le périmètre d'étape est validé et normalisé (mêmes garde-fous
+        // SpEL que les conditions), mais il n'est pas encore consommé par le moteur.
+        for (StepConfigDTO step : config.steps()) {
+            StepScopeConfig.canonical(step.scope(), declaredVariables, step.key());
+        }
         Set<String> virtualTargets = Set.of(
                 WorkflowExecutionService.INITIATEUR_TARGET,
                 WorkflowExecutionService.PREVIOUS_STEP_TARGET,
@@ -402,7 +410,74 @@ public class WorkflowDefinitionLoaderService {
                     + "n'est marquée 'setsHandler: true' ; annotez la transition de traitement de "
                     + "référence (celle qui franchit l'étape de traitement).");
         }
+        validateUiConfigs(config);
         return canonicalConditions;
+    }
+
+    /**
+     * Valide les blocs {@code ui} (studio no-code) portés par les transitions : tonalité
+     * connue, longueurs raisonnables, choix de motif non vides, modale d'imputation
+     * réservée à l'action IMPUTER, et configuration identique pour toutes les transitions
+     * d'un même bouton {@code (étape source, action)} — la console n'affiche qu'un bouton.
+     */
+    private void validateUiConfigs(WorkflowConfigDTO config) {
+        Map<String, Map<String, Object>> byAction = new HashMap<>();
+        Set<String> imputableActions = Set.of(WorkflowExecutionService.IMPUTE_ACTION);
+        for (TransitionConfigDTO transition : config.transitions()) {
+            var ui = transition.ui();
+            if (ui == null) {
+                continue;
+            }
+            String where = " (transition " + transition.source() + " -" + transition.action()
+                    + "-> " + transition.target() + ")";
+            if (ui.label() != null && ui.label().trim().length() > 80) {
+                throw new WorkflowValidationException(
+                        "YAML invalide : libellé d'action trop long (80 caractères max)" + where + ".");
+            }
+            if (ui.tone() != null && !TransitionUiConfig.TONES.contains(ui.tone().trim().toLowerCase())) {
+                throw new WorkflowValidationException("YAML invalide : tonalité d'action inconnue '"
+                        + ui.tone() + "'" + where + " (acceptées : " + TransitionUiConfig.TONES + ").");
+            }
+            if (ui.confirm() != null && ui.confirm().trim().length() > 200) {
+                throw new WorkflowValidationException(
+                        "YAML invalide : message de confirmation trop long (200 caractères max)"
+                                + where + ".");
+            }
+            if (ui.comment() != null && ui.comment().choices() != null) {
+                if (ui.comment().choices().isEmpty()) {
+                    throw new WorkflowValidationException(
+                            "YAML invalide : liste de motifs vide" + where + ".");
+                }
+                Set<String> choices = new HashSet<>();
+                for (String choice : ui.comment().choices()) {
+                    String value = choice == null ? "" : choice.trim();
+                    if (value.isEmpty() || value.length() > 120) {
+                        throw new WorkflowValidationException(
+                                "YAML invalide : motif vide ou trop long (120 caractères max)"
+                                        + where + ".");
+                    }
+                    if (!choices.add(value)) {
+                        throw new WorkflowValidationException(
+                                "YAML invalide : motif dupliqué '" + value + "'" + where + ".");
+                    }
+                }
+            }
+            if (Boolean.TRUE.equals(ui.imputation())
+                    && !imputableActions.contains(transition.action().trim().toUpperCase())) {
+                throw new WorkflowValidationException("YAML invalide : la modale d'imputation "
+                        + "n'est possible que sur l'action " + WorkflowExecutionService.IMPUTE_ACTION
+                        + where + ".");
+            }
+            Map<String, Object> canonical = TransitionUiConfig.canonical(ui);
+            String button = transition.source() + "|" + transition.action();
+            Map<String, Object> previous = byAction.putIfAbsent(button, canonical);
+            if (previous != null && !previous.equals(canonical)) {
+                throw new WorkflowValidationException("YAML incohérent : les transitions de l'action '"
+                        + transition.action() + "' depuis l'étape '" + transition.source()
+                        + "' portent des configurations 'ui' différentes ; "
+                        + "un même bouton doit avoir une seule présentation.");
+            }
+        }
     }
 
     private Map<String, Object> toSettingsMap(SettingsConfigDTO settings) {

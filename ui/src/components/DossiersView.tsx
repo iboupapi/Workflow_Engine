@@ -20,10 +20,12 @@ const VIEWS: { id: InstanceView; label: string; hint: string }[] = [
  */
 export function DossiersView({
   authenticated,
+  viewerSubject = null,
   views: available = ['MINE', 'INBOX', 'ALL'],
   selectedId = null,
 }: {
   authenticated: boolean
+  viewerSubject?: string | null
   views?: InstanceView[]
   selectedId?: string | null
 }) {
@@ -107,7 +109,7 @@ export function DossiersView({
       </Panel>
 
       {selected ? (
-        <InstanceDetail id={selected} />
+        <InstanceDetail id={selected} viewerSubject={viewerSubject} />
       ) : (
         <Panel title="Détail">
           <p className="text-sm text-ink-muted">Sélectionnez un dossier.</p>

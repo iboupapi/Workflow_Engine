@@ -76,9 +76,11 @@ export function RequestsView({
         )}
 
         {submitted && (
-          <Panel title="Demande soumise">
+          <Panel title="Demande enregistrée">
             <p className="text-sm text-ink">
-              Votre demande a été transmise. Un dossier a été créé pour son traitement.
+              Votre demande a été enregistrée. Le dossier est créé à l'étape de dépôt :
+              ouvrez-le puis cliquez sur <span className="font-medium">SOUMETTRE</span> pour le
+              transmettre au premier poste de traitement.
             </p>
             <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="text-ink-muted">Type</dt>
@@ -94,7 +96,7 @@ export function RequestsView({
                 onClick={() => onOpenInstance(submitted.instanceId as string)}
                 className="mt-3 flex items-center gap-1.5 rounded-md bg-mfp-green px-3 py-1.5 text-sm font-medium text-white hover:bg-mfp-green/90"
               >
-                <Inbox className="h-4 w-4" /> Ouvrir le dossier
+                <Inbox className="h-4 w-4" /> Ouvrir le dossier pour le transmettre
               </button>
             )}
             <div className="mt-4 border-t border-line pt-4">

@@ -1,6 +1,7 @@
 package sn.gouv.mfp.workflow.repository;
 
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,24 +25,31 @@ public interface WorkflowInstanceRepository extends JpaRepository<WorkflowInstan
     /**
      * Nombre de dossiers ACTIVE de l'initiateur pour une définition donnée.
      * Sert le contrôle du plafond maxActiveInstancesPerInitiator (module 6.1).
+     * <p>
+     * SEC-03 : le compte porte sur l'identité COMPLÈTE ({@code nomEmetteur:sub}). La liste
+     * permet d'y ajouter, pendant la seule fenêtre de transition, l'identifiant nu des
+     * dossiers antérieurs au préfixe.
      */
-    long countByDefinitionIdAndInitiatorIdAndStatus(
-            UUID definitionId, String initiatorId, InstanceStatus status);
+    long countByDefinitionIdAndInitiatorIdInAndStatus(
+            UUID definitionId, Collection<String> initiatorIds, InstanceStatus status);
 
     /**
      * Nombre de dossiers ACTIVE de l'initiateur pour un type d'acte donné.
      * Utilisé par le contrôle de quota « par type » (module 6.1 — règle « un projet du même type en cours »).
      * Extrait la clé 'natureActe' depuis la colonne JSONB {@code variables}.
+     * <p>
+     * SEC-03 : compte par identité complète (liste = identité + identifiant nu éventuel
+     * pendant la fenêtre de transition).
      */
     @Query(value = """
         SELECT COUNT(i) FROM WorkflowInstance i 
-        WHERE i.initiatorId = :initiatorId 
+        WHERE i.initiatorId IN :initiatorIds 
           AND i.status = 'ACTIVE' 
           AND i.definition.key = :definitionKey
           AND FUNCTION('jsonb_extract_path_text', i.variables, 'natureActe') = :natureActe
     """)
     long countActiveInstancesByInitiatorAndNatureActe(
-            @Param("initiatorId") String initiatorId,
+            @Param("initiatorIds") Collection<String> initiatorIds,
             @Param("definitionKey") String definitionKey,
             @Param("natureActe") String natureActe
     );

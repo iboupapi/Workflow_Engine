@@ -1,5 +1,6 @@
 package sn.gouv.mfp.workflow.domain.definition;
 
+import io.hypersistence.utils.hibernate.type.json.JsonType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -9,10 +10,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.util.Map;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.Type;
+import org.hibernate.type.SqlTypes;
 
 /**
  * Chemin orienté entre deux étapes, déclenché par une action.
@@ -56,4 +61,14 @@ public class WorkflowTransition {
      */
     @Column(name = "sets_handler", nullable = false)
     private boolean setsHandler = false;
+
+    /**
+     * Présentation et comportement du bouton d'action (libellé, tonalité, confirmation,
+     * motif obligatoire ou liste de choix, modale d'imputation), issu du YAML et
+     * persisté en JSONB. Null = valeurs par défaut dérivées du code d'action.
+     */
+    @Type(JsonType.class)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "ui_config", columnDefinition = "jsonb")
+    private Map<String, Object> uiConfig;
 }

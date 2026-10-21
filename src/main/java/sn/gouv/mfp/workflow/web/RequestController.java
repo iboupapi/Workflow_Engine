@@ -31,6 +31,8 @@ import org.springframework.web.multipart.MultipartFile;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
 import sn.gouv.mfp.workflow.service.RequestAttachmentService;
 import sn.gouv.mfp.workflow.service.RequestAttachmentService.AttachmentView;
+import sn.gouv.mfp.workflow.service.RequestRevisionService;
+import sn.gouv.mfp.workflow.service.RequestRevisionService.RevisionView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.DraftView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.FormView;
@@ -38,6 +40,7 @@ import sn.gouv.mfp.workflow.service.RequestSubmissionService.SubmissionView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.TypeView;
 import sn.gouv.mfp.workflow.service.WorkflowReadService.Viewer;
 import sn.gouv.mfp.workflow.web.dto.RequestDtos.FormDataRequest;
+import sn.gouv.mfp.workflow.web.dto.RequestDtos.RevisionRequest;
 
 /**
  * API des demandes d'usagers (phase 3) : catalogue des types publiés, formulaire à servir,
@@ -51,14 +54,17 @@ public class RequestController {
 
     private final RequestSubmissionService submissions;
     private final RequestAttachmentService attachmentService;
+    private final RequestRevisionService revisionService;
     private final RequestActor requestActor;
 
     public RequestController(
             RequestSubmissionService submissions,
             RequestAttachmentService attachmentService,
+            RequestRevisionService revisionService,
             RequestActor requestActor) {
         this.submissions = submissions;
         this.attachmentService = attachmentService;
+        this.revisionService = revisionService;
         this.requestActor = requestActor;
     }
 
@@ -181,6 +187,67 @@ public class RequestController {
             @Parameter(description = "Identifiant du brouillon.") @PathVariable UUID draftId,
             Authentication authentication) {
         return submissions.submitDraft(draftId, requestActor.resolve(authentication, null));
+    }
+
+    @Operation(
+            summary = "Lister les révisions d'une demande",
+            description = "FRM-04 : historique append-only des saisies, de la version 1 (soumission "
+                    + "initiale) à la version courante. Brouillon : son auteur seul. Demande "
+                    + "soumise : mêmes règles de visibilité que le dossier.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "Révisions visibles, dans l'ordre des versions."),
+        @ApiResponse(responseCode = "401", description = "Non authentifié."),
+        @ApiResponse(responseCode = "404", description = "Demande inconnue ou non visible.")
+    })
+    @GetMapping("/requests/submissions/{submissionId}/revisions")
+    public List<RevisionView> listRevisions(
+            @Parameter(description = "Identifiant de la demande.") @PathVariable UUID submissionId,
+            Authentication authentication) {
+        return revisionService.forSubmission(submissionId, Viewer.from(authentication));
+    }
+
+    @Operation(
+            summary = "Réviser une demande",
+            description = "FRM-04 : enregistre une nouvelle saisie sans écraser la précédente. La "
+                    + "saisie est validée contre le formulaire figé de la demande, puis les "
+                    + "variables de décision du dossier sont mises à jour (REQ-02). Réservé à "
+                    + "l'auteur, tant que le dossier est actif.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", description = "Révision enregistrée.",
+                content = @Content(schema = @Schema(implementation = RevisionView.class))),
+        @ApiResponse(responseCode = "400", description = "Saisie non conforme au formulaire figé."),
+        @ApiResponse(responseCode = "401", description = "Non authentifié."),
+        @ApiResponse(responseCode = "404", description = "Demande inconnue ou d'un autre demandeur."),
+        @ApiResponse(responseCode = "409", description = "Brouillon, ou dossier clos.")
+    })
+    @PostMapping("/requests/submissions/{submissionId}/revisions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RevisionView revise(
+            @Parameter(description = "Identifiant de la demande.") @PathVariable UUID submissionId,
+            @RequestBody RevisionRequest request,
+            Authentication authentication) {
+        return revisionService.revise(
+                submissionId,
+                request.formData(),
+                request.reason(),
+                requestActor.resolve(authentication, null));
+    }
+
+    @Operation(
+            summary = "Lister les révisions d'un dossier",
+            description = "Fiche dossier : révisions de la demande qui a créé le dossier, selon "
+                    + "les règles de visibilité du dossier. Un dossier ouvert par le moteur sans "
+                    + "demande rattachée n'a aucune révision (liste vide).")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "Révisions du dossier."),
+        @ApiResponse(responseCode = "401", description = "Non authentifié."),
+        @ApiResponse(responseCode = "404", description = "Dossier inconnu ou non visible.")
+    })
+    @GetMapping("/instances/{instanceId}/revisions")
+    public List<RevisionView> listInstanceRevisions(
+            @Parameter(description = "Identifiant du dossier.") @PathVariable UUID instanceId,
+            Authentication authentication) {
+        return revisionService.forInstance(instanceId, Viewer.from(authentication));
     }
 
     @Operation(

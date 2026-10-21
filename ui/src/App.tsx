@@ -11,15 +11,32 @@ import { NewRequestView } from './components/NewRequestView'
 import { RequestsView } from './components/RequestsView'
 import { RoleBar } from './components/RoleBar'
 
-const CIRCUIT = 'E_SERVICE_DEMANDE'
+const CIRCUITS = [
+  { key: 'E_SERVICE_DEMANDE', label: 'E-Service (demandes usager)' },
+  { key: 'GIRAFE_ACTES', label: 'Girafe (actes ministeriels)' },
+] as const
+
+const DEFAULT_CIRCUIT = CIRCUITS[0].key
 
 /** Roles qui instruisent les dossiers (l'administration, elle, se prouve autrement). */
 const INSTRUCTION_ROLES = new Set([
-  'AGENT_BUREAU',
+  // E_SERVICE_DEMANDE
   'AGENT_TRAITEMENT',
   'CHEF_DIVISION',
   'DLEC',
   'SG',
+  'DGFP',
+  // GIRAFE_ACTES (chaine ministerielle des actes)
+  'AGENT_BUREAU',
+  'CHEF_BUREAU',
+  'S_VISA',
+  'DS',
+  'DPR',
+  'DPB',
+  'SG_CABINET',
+  'MINISTRE',
+  'SGG',
+  'NUMEROTEUR',
 ])
 
 type Space = 'citoyen' | 'instruction' | 'administration'
@@ -59,8 +76,15 @@ const SPACES: Record<Space, { label: string; hint: string }> = {
 export default function App() {
   const queryClient = useQueryClient()
   const [selectedToken, setSelectedToken] = useState<DevToken | null>(null)
+  const [circuit, setCircuit] = useState<string>(DEFAULT_CIRCUIT)
   const [tab, setTab] = useState<Tab>('demandes')
   const [openInstance, setOpenInstance] = useState<string | null>(null)
+  const [chosenSpace, setChosenSpace] = useState<Space | null>(null)
+
+  const selectCircuit = useCallback((key: string) => {
+    setCircuit(key)
+    setOpenInstance(null)
+  }, [])
 
   /*
    * Le jeton est pose AVANT le rendu qui declenche les requetes : un effet
@@ -71,6 +95,7 @@ export default function App() {
       setToken(token?.token ?? null)
       setSelectedToken(token)
       setOpenInstance(null)
+      setChosenSpace(null)
       void queryClient.clear()
     },
     [queryClient],
@@ -84,11 +109,21 @@ export default function App() {
   const adminAccess = useAdminRequestTypes(selectedToken !== null)
 
   const role = selectedToken?.role ?? null
-  const space: Space = adminAccess.isSuccess
-    ? 'administration'
-    : role !== null && INSTRUCTION_ROLES.has(role)
-      ? 'instruction'
-      : 'citoyen'
+  /*
+   * Un sujet qui est a la fois administrateur (accordé par le serveur au SUJET) et
+   * porteur d'un rôle métier doit pouvoir rejoindre les deux espaces : sans ce choix,
+   * la priorité donnée à l'administration masquerait les bannettes de son rôle
+   * (cas du jeton DGFP en dev, à la fois administrateur et instructeur).
+   */
+  const availableSpaces: Space[] = adminAccess.isSuccess
+    ? role !== null && INSTRUCTION_ROLES.has(role)
+      ? ['administration', 'instruction']
+      : ['administration']
+    : [role !== null && INSTRUCTION_ROLES.has(role) ? 'instruction' : 'citoyen']
+  const space: Space =
+    chosenSpace !== null && availableSpaces.includes(chosenSpace)
+      ? chosenSpace
+      : availableSpaces[0]
 
   const tabs = TABS_BY_SPACE[space]
   // Un changement de jeton peut laisser l'onglet courant hors de l'espace : on retombe
@@ -102,10 +137,46 @@ export default function App() {
         <div>
           <h1 className="text-lg font-semibold text-ink">Moteur de workflow — Console</h1>
           <p className="text-xs text-ink-muted">
-            Circuit {CIRCUIT} · backend http://localhost:8080 (profil dev)
+            Circuit {circuit} · backend http://localhost:8080 (profil dev)
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-ink-muted">
+            Circuit
+            <select
+              value={circuit}
+              onChange={(event) => selectCircuit(event.target.value)}
+              className="rounded-md border border-line-strong bg-surface p-1.5 text-xs text-ink focus:border-mfp-green focus:outline-none"
+            >
+              {CIRCUITS.map((option) => (
+                <option key={option.key} value={option.key}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {availableSpaces.length > 1 && (
+            <div className="flex gap-1 rounded-md border border-line-strong p-0.5">
+              {availableSpaces.map((candidate) => (
+                <button
+                  key={candidate}
+                  type="button"
+                  onClick={() => {
+                    setChosenSpace(candidate)
+                    setOpenInstance(null)
+                    setTab(candidate === 'administration' ? 'eservices' : 'dossiers')
+                  }}
+                  className={`rounded px-2 py-1 text-xs ${
+                    space === candidate
+                      ? 'bg-mfp-green/10 font-medium text-mfp-green'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {SPACES[candidate].label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="text-right">
             <p className="text-xs font-semibold text-ink">{SPACES[space].label}</p>
             <p className="max-w-sm text-[11px] text-ink-muted">{SPACES[space].hint}</p>
@@ -151,16 +222,18 @@ export default function App() {
         )}
         {activeTab === 'dossiers' && (
           <DossiersView
+            key={selectedToken?.subject ?? 'anonyme'}
             authenticated={selectedToken !== null}
+            viewerSubject={selectedToken?.identity ?? null}
             selectedId={openInstance}
             views={space === 'citoyen' ? ['MINE'] : ['MINE', 'INBOX', 'ALL']}
           />
         )}
         {activeTab === 'circuit' && (
-          <CircuitView definitionKey={CIRCUIT} authenticated={selectedToken !== null} />
+          <CircuitView definitionKey={circuit} authenticated={selectedToken !== null} />
         )}
         {activeTab === 'nouvelle' && (
-          <NewRequestView definitionKey={CIRCUIT} authenticated={selectedToken !== null} />
+          <NewRequestView definitionKey={circuit} authenticated={selectedToken !== null} />
         )}
         {activeTab === 'eservices' && <AdminEservicesView />}
       </main>

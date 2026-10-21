@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import sn.gouv.mfp.workflow.domain.definition.StepType;
@@ -27,6 +28,7 @@ import sn.gouv.mfp.workflow.exception.WorkflowForbiddenException;
 import sn.gouv.mfp.workflow.exception.WorkflowInstanceNotFoundException;
 import sn.gouv.mfp.workflow.exception.WorkflowNotFoundException;
 import sn.gouv.mfp.workflow.exception.WorkflowQuotaExceededException;
+import sn.gouv.mfp.workflow.service.document.InstanceCompletedEvent;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
 import sn.gouv.mfp.workflow.repository.WorkflowDefinitionRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowHistoryRepository;
@@ -76,6 +78,14 @@ public class WorkflowExecutionService {
     public static final String FINAL_REJECT_ACTION = "REJET_DEFINITIF";
 
     /**
+     * Rejet pour correction (FRM-04) : l'autorité renvoie la demande au citoyen pour qu'il
+     * la corrige (nouvelle révision) puis la resoumet. Le dossier reste ACTIVE — aucun statut
+     * dédié : le marqueur de correction est l'entrée d'historique elle-même. Comme le rejet,
+     * l'action n'est jamais bloquée par les données obligatoires de l'étape.
+     */
+    public static final String USAGER_REJECT_ACTION = "REJET_USAGER";
+
+    /**
      * Action d'imputation (chantier D, setsHandler, recette 5.3) : la variable de dossier
      * {@code assignee} désigne la personne, enregistrée sur le dossier et l'historique.
      */
@@ -93,6 +103,8 @@ public class WorkflowExecutionService {
     private final WorkflowInstanceRepository instances;
     private final WorkflowHistoryRepository histories;
     private final ConditionEvaluatorService conditionEvaluator;
+    private final IdentityPolicy identityPolicy;
+    private final ApplicationEventPublisher events;
 
     public WorkflowExecutionService(
             WorkflowDefinitionRepository definitions,
@@ -100,13 +112,17 @@ public class WorkflowExecutionService {
             WorkflowTransitionRepository transitions,
             WorkflowInstanceRepository instances,
             WorkflowHistoryRepository histories,
-            ConditionEvaluatorService conditionEvaluator) {
+            ConditionEvaluatorService conditionEvaluator,
+            IdentityPolicy identityPolicy,
+            ApplicationEventPublisher events) {
         this.definitions = definitions;
         this.steps = steps;
         this.transitions = transitions;
         this.instances = instances;
         this.histories = histories;
         this.conditionEvaluator = conditionEvaluator;
+        this.identityPolicy = identityPolicy;
+        this.events = events;
     }
 
     /**
@@ -351,7 +367,8 @@ public class WorkflowExecutionService {
 
         // Module 6.2 : données obligatoires de l'étape courante (jamais sur un rejet,
         // qui doit toujours rester possible même dossier incomplet).
-        if (!REJECT_ACTION.equalsIgnoreCase(action)) {
+        if (!REJECT_ACTION.equalsIgnoreCase(action)
+                && !USAGER_REJECT_ACTION.equalsIgnoreCase(action)) {
             enforceRequiredData(currentStep, instance.getVariables());
         }
 
@@ -364,6 +381,7 @@ public class WorkflowExecutionService {
                 .sorted(Comparator.comparing(WorkflowExecutionService::isUnconditional))
                 .toList();
         WorkflowTransition selected = selectFirstSatisfied(instance, action, candidates);
+        enforceActionUiRules(selected, action, comment);
 
         String fromStep = instance.getCurrentStepKey();
         String resolvedTarget = resolveTargetStep(instance, selected.getTargetStepKey());
@@ -371,8 +389,10 @@ public class WorkflowExecutionService {
         if (REJECT_ACTION.equalsIgnoreCase(action)) {
             // Module 6.4 : mémorise l'étape émettrice du rejet pour la reprise éventuelle.
             instance.getVariables().put(REJECTING_STEP_VARIABLE, fromStep);
-        } else {
+        } else if (!USAGER_REJECT_ACTION.equalsIgnoreCase(action)) {
             // Module 6.4 : ré-acheminement direct vers l'étape émettrice (FROM_REJECTING_STEP).
+            // Le rejet pour correction vise explicitement l'initiateur : aucune stratégie de
+            // reprise ne doit le dévier vers une étape de rejet antérieure.
             resolvedTarget = applyResumeStrategy(instance, resolvedTarget);
         }
         final String toStep = resolvedTarget;
@@ -405,6 +425,12 @@ public class WorkflowExecutionService {
             // Chantier D : l'imputation désigne la personne (setsHandler, recette 5.3).
             toActor = assignedPerson(instance);
             instance.setAssigneeId(toActor);
+        } else if (!HANDLER_TARGET.equals(selected.getTargetStepKey())) {
+            // Transition ordinaire : le dossier revient dans la bannette collective de la
+            // nouvelle étape. Sans cette remise à zéro, l'imputation de l'étape précédente
+            // masquerait le dossier aux autres membres du rôle cible (lecture = rôle de
+            // l'étape courante ET non imputé à quelqu'un d'autre).
+            instance.setAssigneeId(null);
         }
         if (FINAL_REJECT_ACTION.equalsIgnoreCase(action)) {
             // Recette 6.10 : rejet définitif (statut dédié REJECTED_FINAL), sans action ultérieure (409).
@@ -423,7 +449,28 @@ public class WorkflowExecutionService {
 
         log.info("Dossier {} : '{}' par '{}' ({} -> {}), statut {}",
                 instanceId, action, actorId, fromStep, toStep, instance.getStatus());
+        if (targetStep.getType() == StepType.END) {
+            // FRM-06 : le document final est produit dans la transaction de clôture ; un échec
+            // de génération annule la clôture (pas de dossier terminé sans document).
+            events.publishEvent(new InstanceCompletedEvent(instance.getId()));
+        }
         return instance;
+    }
+
+    /**
+     * Studio no-code — applique au serveur les exigences déclarées dans le bloc {@code ui}
+     * de l'action : motif obligatoire (texte libre ou choisi parmi les motifs proposés).
+     * Le contrôle vit ici pour qu'un appel direct de l'API ne contourne pas la console.
+     */
+    private void enforceActionUiRules(WorkflowTransition selected, String action, String comment) {
+        Map<String, Object> ui = selected.getUiConfig();
+        if (!TransitionUiConfig.commentRequired(ui)) {
+            return;
+        }
+        if (comment == null || comment.isBlank()) {
+            throw new MissingRequiredDataException("Motif obligatoire pour l'action '" + action
+                    + "' : renseignez le commentaire de transition.");
+        }
     }
 
     private static boolean isUnconditional(WorkflowTransition transition) {
@@ -499,9 +546,13 @@ public class WorkflowExecutionService {
         // MOT-05 : contrôle SOUS VERROU — sérialise les initiations concurrentes.
         instances.acquireQuotaLock(quotaLockKey(definition.getKey(), initiatorId));
 
+        // SEC-03 : le plafond compte par identité COMPLÈTE ; pendant la seule fenêtre de
+        // transition, l'identifiant nu des dossiers antérieurs au préfixe compte aussi.
+        List<String> initiators = identityPolicy.storedCandidates(initiatorId);
+
         if (maxPerType > 0 && natureActe != null) {
             long activeByType = instances.countActiveInstancesByInitiatorAndNatureActe(
-                    initiatorId, definition.getKey(), natureActe);
+                    initiators, definition.getKey(), natureActe);
             if (activeByType >= maxPerType) {
                 throw new WorkflowQuotaExceededException(
                         "L'agent " + initiatorId + " a déjà un dossier en cours pour le type : " + natureActe
@@ -510,8 +561,8 @@ public class WorkflowExecutionService {
         }
 
         if (maxPerInitiator > 0) {
-            long active = instances.countByDefinitionIdAndInitiatorIdAndStatus(
-                    definition.getId(), initiatorId, InstanceStatus.ACTIVE);
+            long active = instances.countByDefinitionIdAndInitiatorIdInAndStatus(
+                    definition.getId(), initiators, InstanceStatus.ACTIVE);
             if (active >= maxPerInitiator) {
                 throw new WorkflowQuotaExceededException("Plafond de dossiers actifs atteint "
                         + "pour cet initiateur (Max: " + maxPerInitiator + ", Actuels: " + active + ").");

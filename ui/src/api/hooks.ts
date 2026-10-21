@@ -11,13 +11,17 @@ import type {
   DeployedWorkflowView,
   DevToken,
   DraftView,
+  FinalDocumentView,
   FormDataRequest,
   FormSchemaView,
   HistoryEntry,
+  ImportedWorkflow,
   InstanceView,
   PublishRequestTypeVersionRequest,
   RequestFormView,
   RequestTypeView,
+  RevisionRequest,
+  RevisionView,
   SpringPage,
   StartWorkflowRequest,
   SubmissionView,
@@ -172,6 +176,44 @@ export function useSubmitDraft() {
 }
 
 /* --------------------------------------------------------------------------------------
+ * Revisions d'une demande (FRM-04) : l'historique est append-only, la saisie initiale
+ * reste la version 1 et chaque re-soumission ajoute une version.
+ * ------------------------------------------------------------------------------------ */
+
+/** Revisions du dossier (fiche dossier), memes regles de visibilite que lui. */
+export function useInstanceRevisions(instanceId: string | null) {
+  return useQuery({
+    queryKey: ['instance-revisions', instanceId],
+    enabled: instanceId !== null && instanceId.length > 0,
+    queryFn: () => apiGet<RevisionView[]>(`/api/instances/${instanceId}/revisions`),
+  })
+}
+
+/** Enregistre une nouvelle version de la saisie (auteur seul, dossier actif). */
+export function useReviseSubmission() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      submissionId,
+      formData,
+      reason,
+    }: {
+      submissionId: string
+      formData: Record<string, unknown>
+      reason?: string
+    }) =>
+      apiPost<RevisionView>(`/api/requests/submissions/${submissionId}/revisions`, {
+        formData,
+        reason,
+      } satisfies RevisionRequest),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['instance-revisions'] })
+      invalidate(queryClient)
+    },
+  })
+}
+
+/* --------------------------------------------------------------------------------------
  * Pieces jointes (FRM-05) : le contenu vit hors base, seules les metadonnees circulent.
  * ------------------------------------------------------------------------------------ */
 
@@ -231,6 +273,28 @@ export function useDownloadAttachment() {
   })
 }
 
+/**
+ * Documents finaux d'un dossier (FRM-06) : la liste reste vide tant que le dossier n'est
+ * pas clos ; le contenu suit les memes regles de visibilite que le dossier.
+ */
+export function useInstanceDocuments(instanceId: string | null) {
+  return useQuery({
+    queryKey: ['instance-documents', instanceId],
+    enabled: instanceId !== null && instanceId.length > 0,
+    queryFn: () => apiGet<FinalDocumentView[]>(`/api/instances/${instanceId}/documents`),
+  })
+}
+
+export function useDownloadFinalDocument(instanceId: string) {
+  return useMutation({
+    mutationFn: (document: FinalDocumentView) =>
+      apiDownload(
+        `/api/instances/${instanceId}/documents/${document.id}`,
+        document.filename,
+      ),
+  })
+}
+
 /* --------------------------------------------------------------------------------------
  * Espace d'administration des E-Services (REQ-01, REQ-02, FRM-01).
  *
@@ -262,6 +326,25 @@ export function useDeployedWorkflows(enabled = true) {
     queryKey: ['admin-workflows'],
     enabled,
     queryFn: () => apiGet<DeployedWorkflowView[]>('/api/admin/workflows'),
+  })
+}
+
+/**
+ * Import d'un circuit YAML : le serveur cree une version de plus et renvoie sa cle.
+ * Les vues de definition et la liste des circuits deployes sont rafraichies.
+ */
+export function useImportWorkflow() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (yaml: string) => {
+      const form = new FormData()
+      form.append('file', new Blob([yaml], { type: 'application/x-yaml' }), 'circuit.yaml')
+      return apiUpload<ImportedWorkflow>('/api/admin/workflows/import', form)
+    },
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-workflows'] })
+      void queryClient.invalidateQueries({ queryKey: ['definition', result.key] })
+    },
   })
 }
 

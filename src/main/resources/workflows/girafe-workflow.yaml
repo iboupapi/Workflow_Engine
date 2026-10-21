@@ -147,8 +147,10 @@ steps:
 # Définition des Transitions & Routage Conditionnel (SpEL)
 transitions:
   # --- Parcours Initial ---
+  # Une seule action d'avancement (VALIDER) d'un bout à l'autre de la chaîne : le
+  # déclencheur TRANSMETTRE historique a été fusionné pour ne pas doubler le bouton.
   - source: "AGENT_BUREAU"
-    action: "TRANSMETTRE"
+    action: "VALIDER"
     target: "CHEF_BUREAU"
 
   - source: "CHEF_BUREAU"

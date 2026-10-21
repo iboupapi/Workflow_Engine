@@ -62,7 +62,17 @@ public record WorkflowConfigDTO(
             String name,
             String type,
             List<String> requiredDataOnValidate,
-            List<String> owners) {
+            List<String> owners,
+            /** Périmètre de l'étape (studio no-code) ; absent = comportement hérité. */
+            StepScopeDTO scope) {
+        public StepConfigDTO(
+                String key,
+                String name,
+                String type,
+                List<String> requiredDataOnValidate,
+                List<String> owners) {
+            this(key, name, type, requiredDataOnValidate, owners, null);
+        }
     }
 
     public record TransitionConfigDTO(
@@ -74,9 +84,36 @@ public record WorkflowConfigDTO(
             String condition,
             /** Marqueur de traitement (setsHandler: true) : son franchissement mémorise l'acteur
              *  et l'étape d'origine, cible de RESPONSABLE_TRAITEMENT. */
-            Boolean setsHandler) {
+            Boolean setsHandler,
+            /** Présentation et comportement du bouton d'action (studio no-code) ; absent =
+             *  valeurs par défaut dérivées du code d'action. */
+            UiConfigDTO ui) {
         public TransitionConfigDTO(String source, String action, String target, String condition) {
-            this(source, action, target, condition, null);
+            this(source, action, target, condition, null, null);
         }
+
+        public TransitionConfigDTO(
+                String source, String action, String target, String condition, Boolean setsHandler) {
+            this(source, action, target, condition, setsHandler, null);
+        }
+    }
+
+    /**
+     * Configuration d'interface d'une action, portée par la transition.
+     * <p>
+     * Les mêmes transitions {@code (étape source, action)} partagent un seul bouton : elles
+     * doivent donc porter une configuration identique (contrôlé à l'import). Les champs sont
+     * tous facultatifs, la console applique un libellé et une tonalité par défaut.
+     */
+    public record UiConfigDTO(
+            String label,
+            String tone,
+            String confirm,
+            CommentConfigDTO comment,
+            Boolean imputation) {
+    }
+
+    /** Motif attendu à l'action : obligatoire et/ou choisi dans une liste fermée. */
+    public record CommentConfigDTO(Boolean required, List<String> choices) {
     }
 }

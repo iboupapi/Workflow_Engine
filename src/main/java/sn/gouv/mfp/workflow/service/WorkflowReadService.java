@@ -17,6 +17,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowStep;
+import sn.gouv.mfp.workflow.domain.definition.WorkflowTransition;
 import sn.gouv.mfp.workflow.domain.execution.InstanceStatus;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowHistory;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowInstance;
@@ -59,16 +60,22 @@ public class WorkflowReadService {
     private final WorkflowHistoryRepository histories;
     private final WorkflowStepRepository steps;
     private final WorkflowTransitionRepository transitions;
+    private final IdentityPolicy identityPolicy;
+    private final ConditionEvaluatorService conditionEvaluator;
 
     public WorkflowReadService(
             WorkflowInstanceRepository instances,
             WorkflowHistoryRepository histories,
             WorkflowStepRepository steps,
-            WorkflowTransitionRepository transitions) {
+            WorkflowTransitionRepository transitions,
+            IdentityPolicy identityPolicy,
+            ConditionEvaluatorService conditionEvaluator) {
         this.instances = instances;
         this.histories = histories;
         this.steps = steps;
         this.transitions = transitions;
+        this.identityPolicy = identityPolicy;
+        this.conditionEvaluator = conditionEvaluator;
     }
 
     /** Demandeur : identité (sujet du jeton), rôles (sans préfixe), administration, audit et périmètre. */
@@ -142,7 +149,20 @@ public class WorkflowReadService {
     }
 
     /** Action possible à l'étape courante (structurelle : droits fins au chantier D). */
-    public record ActionOption(String action, List<String> targets, List<String> requiredData) {
+    public record ActionOption(String action, List<String> targets, List<String> requiredData, Ui ui) {
+    }
+
+    /**
+     * Présentation et comportement du bouton (studio no-code), avec valeurs par défaut
+     * lorsqu'aucune configuration n'est déclarée : la console n'a aucune règle métier.
+     */
+    public record Ui(
+            String label,
+            String tone,
+            String confirm,
+            boolean commentRequired,
+            List<String> commentChoices,
+            boolean imputation) {
     }
 
     /** Dossier lisible par le demandeur, sinon 404. */
@@ -166,7 +186,12 @@ public class WorkflowReadService {
                 .toList();
     }
 
-    /** Actions possibles à l'étape courante ; vide si le dossier est terminé (recette 3.10). */
+    /** Actions possibles à l'étape courante ; vide si le dossier est terminé (recette 3.10).
+     * <p>
+     * Même contrôle que l'exécution : une étape sans rôle responsable, ou dont aucun de vos
+     * rôles n'est responsable, ne propose aucune action ; une transition dont la condition
+     * SpEL est fausse sur les variables du dossier n'est pas proposée non plus.
+     */
     public List<ActionOption> possibleActions(UUID id, Viewer viewer) {
         WorkflowInstance instance = visibleOrThrow(id, viewer);
         if (instance.getStatus() != InstanceStatus.ACTIVE) {
@@ -177,11 +202,28 @@ public class WorkflowReadService {
                         instance.getDefinition().getId(), instance.getCurrentStepKey())
                 .orElseThrow(() -> new WorkflowInstanceNotFoundException(
                         "Aucun dossier pour l'id '" + id + "'"));
+        if (!StepRoleAuthority.isAllowed(currentStep, viewer.roles())) {
+            return List.of();
+        }
+        Map<String, Object> variables = instance.getVariables();
         Map<String, List<String>> targetsByAction = transitions
                 .findBySourceStepId(currentStep.getId()).stream()
+                .filter(transition -> conditionEvaluator.evaluate(
+                        transition.getConditionExpression(), variables))
                 .collect(Collectors.groupingBy(
                         t -> t.getAction(),
                         Collectors.mapping(t -> t.getTargetStepKey(), Collectors.toList())));
+        // La présentation d'un bouton est celle de ses transitions : l'import garantit
+        // qu'elles partagent la même configuration 'ui'.
+        Map<String, Map<String, Object>> uiByAction = transitions
+                .findBySourceStepId(currentStep.getId()).stream()
+                .filter(transition -> conditionEvaluator.evaluate(
+                        transition.getConditionExpression(), variables))
+                .filter(transition -> transition.getUiConfig() != null)
+                .collect(Collectors.toMap(
+                        WorkflowTransition::getAction,
+                        WorkflowTransition::getUiConfig,
+                        (first, second) -> first));
         List<String> requiredData = currentStep.getRequiredData() != null
                 ? currentStep.getRequiredData()
                 : List.of();
@@ -189,9 +231,61 @@ public class WorkflowReadService {
                 .map(entry -> new ActionOption(
                         entry.getKey(),
                         entry.getValue().stream().distinct().sorted().toList(),
-                        requiredData))
+                        requiredData,
+                        ui(entry.getKey(), uiByAction.get(entry.getKey()))))
                 .sorted(Comparator.comparing(ActionOption::action))
                 .toList();
+    }
+
+    /**
+     * Présentation du bouton : configuration déclarée, complétée par les valeurs par défaut
+     * (libellé lisible et tonalité déduite de la famille d'action).
+     */
+    private static Ui ui(String action, Map<String, Object> config) {
+        String configuredLabel = config != null && config.get("label") != null
+                ? String.valueOf(config.get("label"))
+                : null;
+        String configuredTone = config != null && config.get("tone") != null
+                ? String.valueOf(config.get("tone"))
+                : null;
+        String confirm = config != null && config.get("confirm") != null
+                ? String.valueOf(config.get("confirm"))
+                : null;
+        return new Ui(
+                configuredLabel != null && !configuredLabel.isBlank()
+                        ? configuredLabel
+                        : defaultLabel(action),
+                configuredTone != null && !configuredTone.isBlank()
+                        ? configuredTone
+                        : defaultTone(action),
+                confirm,
+                TransitionUiConfig.commentRequired(config),
+                TransitionUiConfig.commentChoices(config),
+                TransitionUiConfig.imputation(config));
+    }
+
+    /** Libellé par défaut : code d'action lisible ("REJET_USAGER" → "Rejet usager"). */
+    private static String defaultLabel(String action) {
+        if (action == null || action.isBlank()) {
+            return "";
+        }
+        String text = action.toLowerCase().replace('_', ' ').trim();
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    /** Tonalité par défaut : rejet = danger, transfert = info, validation = succès. */
+    private static String defaultTone(String action) {
+        String code = action == null ? "" : action.toUpperCase();
+        if (code.contains("REJET") || code.contains("REFUS")) {
+            return "danger";
+        }
+        if (code.contains("IMPUT") || code.contains("TRANSMETTRE") || code.contains("TRANSMET")) {
+            return "info";
+        }
+        if (code.contains("VALID") || code.contains("SOUMETTRE") || code.contains("SIGN")) {
+            return "success";
+        }
+        return "neutral";
     }
 
     /**
@@ -238,8 +332,12 @@ public class WorkflowReadService {
             case MINE -> {
                 List<WorkflowInstance> own = new ArrayList<>();
                 if (viewer.userId() != null) {
-                    own.addAll(instances.findByInitiatorId(viewer.userId()));
-                    own.addAll(instances.findByAssigneeId(viewer.userId()));
+                    // SEC-03 : identité complète ; pendant la fenêtre de transition, son
+                    // identifiant nu est aussi interrogé (dossiers antérieurs au préfixe).
+                    for (String stored : identityPolicy.storedCandidates(viewer.userId())) {
+                        own.addAll(instances.findByInitiatorId(stored));
+                        own.addAll(instances.findByAssigneeId(stored));
+                    }
                 }
                 yield dedupe(own);
             }
@@ -295,27 +393,35 @@ public class WorkflowReadService {
             return true;
         }
         if (viewer.userId() != null
-                && (viewer.userId().equals(instance.getInitiatorId())
-                        || viewer.userId().equals(instance.getAssigneeId()))) {
+                && (identityPolicy.matches(viewer.userId(), instance.getInitiatorId())
+                        || identityPolicy.matches(viewer.userId(), instance.getAssigneeId()))) {
             return true;
         }
-        // Règle de lecture : rôle de l'étape courante (ou traversée en direct) dans le même périmètre.
-        return instance.getStatus() == InstanceStatus.ACTIVE
-                && readableByRole(instance, viewer, ownersCache, includeTraversed);
+        // Règle de lecture : rôle de l'étape courante (ou traversée en direct) dans le même
+        // périmètre. Un dossier clos reste consultable par ceux qui l'ont traité : seule la
+        // boîte collective (INBOX) est bornée aux dossiers ACTIVE.
+        return readableByRole(instance, viewer, ownersCache, includeTraversed);
     }
 
     /** Dossier en boîte collective : étape courante dont un rôle du demandeur est responsable. */
     private boolean isCurrentStepPooled(
             WorkflowInstance instance, Viewer viewer,
             Map<UUID, Map<String, List<String>>> ownersCache) {
+        // La bannette ne contient que le travail encore à prendre : un dossier déjà imputé à
+        // un collègue reste lisible en consultation directe, mais sort de la boîte collective.
+        if (instance.getAssigneeId() != null
+                && !identityPolicy.matches(viewer.userId(), instance.getAssigneeId())) {
+            return false;
+        }
         return readableByRole(instance, viewer, ownersCache, false);
     }
 
     /**
      * Lecture autorisée par rôle. {@code includeTraversed} étend la portée aux étapes
      * traversées (historique) — pour la consultation directe, la boîte collective ne
-     * retenant que l'étape courante. Un dossier imputé à quelqu'un d'autre sort de la
-     * portée des collègues de rôle (seuls assigné, initiateur et administrateur le voient).
+     * retenant que l'étape courante. Les collègues du rôle gardent la consultation directe
+     * d'un dossier imputé (suivi du travail délégué) ; c'est {@link #isCurrentStepPooled}
+     * qui l'exclut de la bannette.
      * Le rôle réservé {@code ADMIN} n'est jamais compté comme responsable d'étape.
      * Cloisonnement organisationnel : direction et bureau doivent correspondre (SEC-04).
      */
@@ -325,10 +431,6 @@ public class WorkflowReadService {
             Map<UUID, Map<String, List<String>>> ownersCache,
             boolean includeTraversed) {
         if (viewer.roles().isEmpty()) {
-            return false;
-        }
-        if (instance.getAssigneeId() != null
-                && !instance.getAssigneeId().equals(viewer.userId())) {
             return false;
         }
         // Contrôle du périmètre organisationnel (direction et bureau)

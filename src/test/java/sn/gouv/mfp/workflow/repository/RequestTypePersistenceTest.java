@@ -63,10 +63,15 @@ class RequestTypePersistenceTest {
         List<RequestType> published =
                 requestTypes.findByStatusOrderByLabelAsc(RequestTypeStatus.PUBLISHED);
 
-        assertThat(published).extracting(RequestType::getLabel).isSorted();
-        assertThat(published)
-                .extracting(RequestType::getKey)
-                .contains(zebu.getKey(), acte.getKey());
+        // La base peut contenir des types publiés laissés par d'autres tests : on vérifie
+        // l'ordre relatif de nos deux libellés, pas la triabilité de toute la table avec
+        // le comparateur naturel Java (la collation PostgreSQL n'est pas la même).
+        List<String> labels = published.stream()
+                .filter(type -> type.getKey().equals(zebu.getKey())
+                        || type.getKey().equals(acte.getKey()))
+                .map(RequestType::getLabel)
+                .toList();
+        assertThat(labels).containsExactly("Acte", "Zébu");
     }
 
     @Test

@@ -43,11 +43,14 @@ import sn.gouv.mfp.workflow.exception.WorkflowUnsupportedMediaTypeException;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
 import sn.gouv.mfp.workflow.service.RequestAttachmentService;
 import sn.gouv.mfp.workflow.service.RequestAttachmentService.AttachmentView;
+import sn.gouv.mfp.workflow.service.RequestRevisionService;
+import sn.gouv.mfp.workflow.service.RequestRevisionService.RevisionView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.FormView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.SubmissionView;
 import sn.gouv.mfp.workflow.service.RequestSubmissionService.TypeView;
 import sn.gouv.mfp.workflow.web.dto.RequestDtos.FormDataRequest;
+import sn.gouv.mfp.workflow.web.dto.RequestDtos.RevisionRequest;
 import sn.gouv.mfp.workflow.web.security.AdminRateLimitFilter;
 
 /**
@@ -69,6 +72,9 @@ class RequestControllerTest {
     @Autowired
     private RequestAttachmentService attachmentService;
 
+    @Autowired
+    private RequestRevisionService revisionService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -77,7 +83,7 @@ class RequestControllerTest {
      */
     @BeforeEach
     void resetMocks() {
-        Mockito.reset(submissions, attachmentService);
+        Mockito.reset(submissions, attachmentService, revisionService);
     }
 
     @TestConfiguration
@@ -91,6 +97,11 @@ class RequestControllerTest {
         @Bean
         RequestAttachmentService requestAttachmentService() {
             return Mockito.mock(RequestAttachmentService.class);
+        }
+
+        @Bean
+        RequestRevisionService requestRevisionService() {
+            return Mockito.mock(RequestRevisionService.class);
         }
 
         @Bean
@@ -237,6 +248,91 @@ class RequestControllerTest {
         mockMvc.perform(post("/api/requests/drafts/{draftId}/submit", draftId))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("WorkflowConflictException"));
+    }
+
+    @Test
+    void listRevisions_shouldReturnTheVersionsInOrder() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        when(revisionService.forSubmission(eq(submissionId), any()))
+                .thenReturn(List.of(revisionView(submissionId, 1, List.of())));
+
+        mockMvc.perform(get("/api/requests/submissions/{submissionId}/revisions", submissionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].version").value(1))
+                .andExpect(jsonPath("$[0].formData.nom").value("Awa Diop"))
+                .andExpect(jsonPath("$[0].changedFields").isEmpty());
+    }
+
+    @Test
+    void listInstanceRevisions_shouldReturn404WhenTheDossierIsNotVisible() throws Exception {
+        UUID instanceId = UUID.randomUUID();
+        when(revisionService.forInstance(eq(instanceId), any()))
+                .thenThrow(new WorkflowNotFoundException("Aucun dossier pour cet identifiant."));
+
+        mockMvc.perform(get("/api/instances/{instanceId}/revisions", instanceId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("WorkflowNotFoundException"));
+    }
+
+    @Test
+    void revise_shouldReturn201WithTheNewVersion() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        when(revisionService.revise(eq(submissionId), eq(Map.of("nom", "Awa Ndiaye")), eq("Nom corrigé"), any()))
+                .thenReturn(revisionView(submissionId, 2, List.of("nom")));
+
+        mockMvc.perform(post("/api/requests/submissions/{submissionId}/revisions", submissionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new RevisionRequest(Map.of("nom", "Awa Ndiaye"), "Nom corrigé"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.reason").value("Nom corrigé"))
+                .andExpect(jsonPath("$.changedFields[0]").value("nom"));
+
+        verify(revisionService)
+                .revise(eq(submissionId), eq(Map.of("nom", "Awa Ndiaye")), eq("Nom corrigé"), any());
+    }
+
+    @Test
+    void revise_shouldReturn409WhenTheDossierIsClosed() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        when(revisionService.revise(eq(submissionId), any(), any(), any()))
+                .thenThrow(new WorkflowConflictException("Le dossier est clos : la demande n'est plus modifiable."));
+
+        mockMvc.perform(post("/api/requests/submissions/{submissionId}/revisions", submissionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new RevisionRequest(Map.of("nom", "Awa Ndiaye"), "Nom corrigé"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WorkflowConflictException"));
+    }
+
+    @Test
+    void revise_shouldReturn400WithTheViolations() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        when(revisionService.revise(eq(submissionId), any(), any(), any()))
+                .thenThrow(new FormSchemaValidationException(
+                        "Les données de la demande ne respectent pas le formulaire publié.",
+                        List.of("/nom : required property 'nom' not found")));
+
+        mockMvc.perform(post("/api/requests/submissions/{submissionId}/revisions", submissionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new RevisionRequest(Map.of(), "Sans nom"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.violations[0]").value("/nom : required property 'nom' not found"));
+    }
+
+    private RevisionView revisionView(UUID submissionId, int version, List<String> changedFields) {
+        return new RevisionView(
+                UUID.randomUUID(),
+                submissionId,
+                version,
+                Map.of("nom", "Awa Diop"),
+                "test:citoyen",
+                version == 1 ? "Soumission initiale" : "Nom corrigé",
+                Instant.parse("2026-01-01T10:00:00Z"),
+                changedFields);
     }
 
     @Test

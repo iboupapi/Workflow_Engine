@@ -235,7 +235,7 @@ class WorkflowControllerTest {
                                 "DEPOT_CITOYEN", "Dépôt citoyen", StepType.START,
                                 List.of("CITOYEN"), List.of())),
                         List.of(new WorkflowDefinitionViewService.TransitionView(
-                                "DEPOT_CITOYEN", "SOUMETTRE", "CHEF_DIVISION", null, false))));
+                                "DEPOT_CITOYEN", "SOUMETTRE", "CHEF_DIVISION", null, false, null))));
 
         mockMvc.perform(get("/api/workflows/E_SERVICE_DEMANDE"))
                 .andExpect(status().isOk())

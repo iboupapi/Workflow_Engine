@@ -41,7 +41,7 @@ class GirafeWorkflowE2ETest {
                 Map.of("circuit", "COURT", "natureActe", "AVANCEMENT"), "AGENT_BUREAU");
         assertThat(instance.getCurrentStepKey()).isEqualTo("AGENT_BUREAU");
 
-        advance(instance.getId(), "TRANSMETTRE", "agent-bureau-01");
+        advance(instance.getId(), "VALIDER", "agent-bureau-01");
         assertAt(instance.getId(), "CHEF_BUREAU");
         advance(instance.getId(), "VALIDER", "chef-bureau-01");
         assertAt(instance.getId(), "CHEF_DIVISION");
@@ -102,7 +102,7 @@ class GirafeWorkflowE2ETest {
     }
 
     private void runToVisa(java.util.UUID instanceId) {
-        advance(instanceId, "TRANSMETTRE", "agent-bureau-01");
+        advance(instanceId, "VALIDER", "agent-bureau-01");
         advance(instanceId, "VALIDER", "chef-bureau-01");
         advance(instanceId, "VALIDER", "chef-division-01");
         assertAt(instanceId, "S_VISA");

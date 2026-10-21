@@ -94,6 +94,13 @@ public final class ImportFingerprint {
                                 ? List.of()
                                 : new ArrayList<>(step.owners()).stream().sorted().toList();
                         entry.put("owners", owners);
+                        // Studio no-code : le périmètre versionné fait partie du contenu -
+                        // changer de mode ou de direction crée une nouvelle version.
+                        Map<String, Object> scope =
+                                StepScopeConfig.canonical(step.scope(), null, step.key());
+                        if (scope != null) {
+                            entry.put("scope", scope);
+                        }
                         return entry;
                     })
                     .toList();
@@ -112,6 +119,12 @@ public final class ImportFingerprint {
                         entry.put("target", orEmpty(transition.target()));
                         entry.put("condition", canonicalConditions.get(transition));
                         entry.put("setsHandler", Boolean.TRUE.equals(transition.setsHandler()));
+                        // Studio no-code : la présentation d'une action fait partie du contenu
+                        // déployé — changer un libellé ou une liste de motifs crée une version.
+                        Map<String, Object> ui = TransitionUiConfig.canonical(transition.ui());
+                        if (ui != null) {
+                            entry.put("ui", ui);
+                        }
                         return entry;
                     })
                     .toList();

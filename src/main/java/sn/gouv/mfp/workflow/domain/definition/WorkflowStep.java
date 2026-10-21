@@ -14,6 +14,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -74,4 +75,14 @@ public class WorkflowStep {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private List<String> owners;
+
+    /**
+     * Périmètre de l'étape (studio no-code) : mode INHERITED, STATIC ou PAYLOAD_DYNAMIC.
+     * Conservé tel quel pour les versions futures ; le moteur d'exécution ne le consomme
+     * pas encore (aucune règle de filtrage n'est modifiée par ce bloc).
+     */
+    @Type(JsonType.class)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "scope_config", columnDefinition = "jsonb")
+    private Map<String, Object> scopeConfig;
 }
