@@ -51,6 +51,7 @@ class WorkflowExecutionTransitionRoleTest {
     private final WorkflowExecutionService executionService = new WorkflowExecutionService(
             definitions, steps, transitions, instances, histories, conditionEvaluator,
             new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
+            new StepScopeResolver(conditionEvaluator),
             event -> { });
 
     @Test

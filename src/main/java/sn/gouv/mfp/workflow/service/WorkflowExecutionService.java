@@ -104,6 +104,7 @@ public class WorkflowExecutionService {
     private final WorkflowHistoryRepository histories;
     private final ConditionEvaluatorService conditionEvaluator;
     private final IdentityPolicy identityPolicy;
+    private final StepScopeResolver scopeResolver;
     private final ApplicationEventPublisher events;
 
     public WorkflowExecutionService(
@@ -114,6 +115,7 @@ public class WorkflowExecutionService {
             WorkflowHistoryRepository histories,
             ConditionEvaluatorService conditionEvaluator,
             IdentityPolicy identityPolicy,
+            StepScopeResolver scopeResolver,
             ApplicationEventPublisher events) {
         this.definitions = definitions;
         this.steps = steps;
@@ -122,6 +124,7 @@ public class WorkflowExecutionService {
         this.histories = histories;
         this.conditionEvaluator = conditionEvaluator;
         this.identityPolicy = identityPolicy;
+        this.scopeResolver = scopeResolver;
         this.events = events;
     }
 
@@ -332,18 +335,28 @@ public class WorkflowExecutionService {
                     + " n'est plus actif (statut " + instance.getStatus() + ")");
         }
 
-        // Cloisonnement organisationnel (SEC-04) : direction et bureau doivent correspondre
+        WorkflowStep currentStep = steps
+                .findByDefinitionIdAndStepKey(
+                        instance.getDefinition().getId(), instance.getCurrentStepKey())
+                .orElseThrow(() -> new WorkflowValidationException("Étape courante '"
+                        + instance.getCurrentStepKey() + "' inconnue dans la définition"));
+
+        // Cloisonnement organisationnel (SEC-04) : le périmètre effectif de l'étape courante
+        // (hérité, statique ou dynamique) doit contenir la direction et le bureau de l'agent.
+        // Il est résolu sur les variables DÉJÀ persistées : une charge utile d'action ne peut
+        // pas réécrire le périmètre pour s'y faire entrer.
         if (actorRoles != null) {
-            if (instance.getScopeDirection() != null
-                    && (actorDirection == null || !actorDirection.equals(instance.getScopeDirection()))) {
+            StepScopeResolver.Scope scope = scopeResolver.resolve(currentStep, instance);
+            if (!scope.permits(actorDirection, actorBureau)) {
                 throw new WorkflowForbiddenException(
-                        "Action non autorisée : la direction de l'agent ne correspond pas à celle du dossier.");
+                        "Action non autorisée : la direction ou le bureau de l'agent ne "
+                                + "correspond pas au périmètre de l'étape courante.");
             }
-            if (instance.getScopeBureau() != null
-                    && (actorBureau == null || !actorBureau.equals(instance.getScopeBureau()))) {
-                throw new WorkflowForbiddenException(
-                        "Action non autorisée : le bureau de l'agent ne correspond pas à celui du dossier.");
-            }
+        }
+
+        // Point 2 : contrôle du rôle d'étape SOUS le verrou (atomique avec la mutation).
+        if (actorRoles != null) {
+            StepRoleAuthority.require(currentStep, actorRoles, "agir sur l'étape");
         }
 
         // Fusion des variables apportées par l'appel (ex. ajout du numeroOfficiel).
@@ -352,17 +365,6 @@ public class WorkflowExecutionService {
         }
         if (additionalVariables != null) {
             instance.getVariables().putAll(additionalVariables);
-        }
-
-        WorkflowStep currentStep = steps
-                .findByDefinitionIdAndStepKey(
-                        instance.getDefinition().getId(), instance.getCurrentStepKey())
-                .orElseThrow(() -> new WorkflowValidationException("Étape courante '"
-                        + instance.getCurrentStepKey() + "' inconnue dans la définition"));
-
-        // Point 2 : contrôle du rôle d'étape SOUS le verrou (atomique avec la mutation).
-        if (actorRoles != null) {
-            StepRoleAuthority.require(currentStep, actorRoles, "agir sur l'étape");
         }
 
         // Module 6.2 : données obligatoires de l'étape courante (jamais sur un rejet,

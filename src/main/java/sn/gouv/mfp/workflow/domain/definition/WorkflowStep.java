@@ -78,8 +78,8 @@ public class WorkflowStep {
 
     /**
      * Périmètre de l'étape (studio no-code) : mode INHERITED, STATIC ou PAYLOAD_DYNAMIC.
-     * Conservé tel quel pour les versions futures ; le moteur d'exécution ne le consomme
-     * pas encore (aucune règle de filtrage n'est modifiée par ce bloc).
+     * Le moteur l'applique à la bannette INBOX et au droit d'agir : direction/bureau effectifs
+     * doivent correspondre à ceux de l'agent (SEC-04). Un périmètre non résoluble est refusé.
      */
     @Type(JsonType.class)
     @JdbcTypeCode(SqlTypes.JSON)

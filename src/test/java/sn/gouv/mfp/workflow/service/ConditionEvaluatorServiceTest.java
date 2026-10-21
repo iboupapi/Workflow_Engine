@@ -2,6 +2,7 @@ package sn.gouv.mfp.workflow.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -103,5 +104,31 @@ class ConditionEvaluatorServiceTest {
                         "#variables['demandeur']['matricule'] == 'SN-042'",
                         variables))
                 .isTrue();
+    }
+
+    @Test
+    void textExpression_shouldReturnStringValue() {
+        assertThat(evaluator.evaluateText(
+                        "#variables['directionDestinataire']",
+                        Map.of("directionDestinataire", "DGFP")))
+                .isEqualTo("DGFP");
+    }
+
+    @Test
+    void textExpression_blank_shouldReturnNull() {
+        assertThat(evaluator.evaluateText(null, Map.of())).isNull();
+        assertThat(evaluator.evaluateText("  ", Map.of())).isNull();
+    }
+
+    @Test
+    void textExpression_missingVariable_shouldReturnNull() {
+        assertThat(evaluator.evaluateText("#variables['directionDestinataire']", Map.of()))
+                .isNull();
+    }
+
+    @Test
+    void textExpression_invalidSyntax_shouldThrow() {
+        assertThatThrownBy(() -> evaluator.evaluateText("#variables['directionDestinataire'", Map.of()))
+                .isInstanceOf(sn.gouv.mfp.workflow.exception.ConditionEvaluationException.class);
     }
 }

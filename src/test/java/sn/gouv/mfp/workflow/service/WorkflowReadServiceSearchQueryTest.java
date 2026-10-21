@@ -44,7 +44,8 @@ class WorkflowReadServiceSearchQueryTest {
     private final WorkflowReadService readService =
             new WorkflowReadService(instances, histories, steps, transitions,
                     new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
-                    new ConditionEvaluatorService());
+                    new ConditionEvaluatorService(),
+                    new StepScopeResolver(new ConditionEvaluatorService()));
 
     @Test
     void search_loadsOwnersOnceAndNoHistory_perCandidate() {

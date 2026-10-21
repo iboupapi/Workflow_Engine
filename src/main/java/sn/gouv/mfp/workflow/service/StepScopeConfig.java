@@ -11,9 +11,10 @@ import sn.gouv.mfp.workflow.service.dto.StepScopeDTO;
 /**
  * Normalisation et validation du bloc {@code scope:} porté par une étape.
  * <p>
- * Le périmètre est un contenu de définition : il est versionné avec le circuit et restitué
- * par l'API de lecture, mais n'est pas encore consommé par le moteur d'exécution. La
- * validation garantit qu'un mode inconnu ou qu'un champ inutilisé ne passe pas en silence.
+ * Le périmètre est un contenu de définition : il est versionné avec le circuit, restitué
+ * par l'API de lecture et appliqué par {@link StepScopeResolver} à la bannette comme au droit
+ * d'agir. La validation garantit qu'un mode inconnu ou qu'un champ inutilisé ne passe pas en
+ * silence.
  */
 public final class StepScopeConfig {
 

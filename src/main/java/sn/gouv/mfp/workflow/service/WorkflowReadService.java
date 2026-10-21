@@ -62,6 +62,7 @@ public class WorkflowReadService {
     private final WorkflowTransitionRepository transitions;
     private final IdentityPolicy identityPolicy;
     private final ConditionEvaluatorService conditionEvaluator;
+    private final StepScopeResolver scopeResolver;
 
     public WorkflowReadService(
             WorkflowInstanceRepository instances,
@@ -69,13 +70,23 @@ public class WorkflowReadService {
             WorkflowStepRepository steps,
             WorkflowTransitionRepository transitions,
             IdentityPolicy identityPolicy,
-            ConditionEvaluatorService conditionEvaluator) {
+            ConditionEvaluatorService conditionEvaluator,
+            StepScopeResolver scopeResolver) {
         this.instances = instances;
         this.histories = histories;
         this.steps = steps;
         this.transitions = transitions;
         this.identityPolicy = identityPolicy;
         this.conditionEvaluator = conditionEvaluator;
+        this.scopeResolver = scopeResolver;
+    }
+
+    /** Règles d'une étape chargées une seule fois par définition (rôles + périmètre). */
+    private record StepRules(List<String> owners, Map<String, Object> scopeConfig) {
+    }
+
+    /** Règles de toutes les étapes d'une définition, indexées par clé. */
+    private record DefinitionRules(Map<String, StepRules> byStep) {
     }
 
     /** Demandeur : identité (sujet du jeton), rôles (sans préfixe), administration, audit et périmètre. */
@@ -205,6 +216,10 @@ public class WorkflowReadService {
         if (!StepRoleAuthority.isAllowed(currentStep, viewer.roles())) {
             return List.of();
         }
+        if (!scopeResolver.resolve(currentStep, instance)
+                .permits(viewer.direction(), viewer.bureau())) {
+            return List.of();
+        }
         Map<String, Object> variables = instance.getVariables();
         Map<String, List<String>> targetsByAction = transitions
                 .findBySourceStepId(currentStep.getId()).stream()
@@ -303,10 +318,10 @@ public class WorkflowReadService {
         // Cache des rôles responsables par définition : une seule requête d'étapes par
         // définition, et AUCUNE requête d'historique (liste = étape courante seule), ce qui
         // supprime le N+1 par instance (recette 11.5).
-        Map<UUID, Map<String, List<String>>> ownersCache = new HashMap<>();
-        List<WorkflowInstance> candidates = candidates(viewer, criteria.view(), ownersCache);
+        Map<UUID, DefinitionRules> rulesCache = new HashMap<>();
+        List<WorkflowInstance> candidates = candidates(viewer, criteria.view(), rulesCache);
         List<WorkflowInstance> filtered = candidates.stream()
-                .filter(instance -> matches(instance, viewer, criteria, ownersCache))
+                .filter(instance -> matches(instance, viewer, criteria, rulesCache))
                 .sorted(BY_NEWEST)
                 .toList();
         int total = filtered.size();
@@ -321,7 +336,7 @@ public class WorkflowReadService {
     }
 
     private List<WorkflowInstance> candidates(
-            Viewer viewer, InstanceView view, Map<UUID, Map<String, List<String>>> ownersCache) {
+            Viewer viewer, InstanceView view, Map<UUID, DefinitionRules> rulesCache) {
         // Triés avant plafonnement : sans cela, les dossiers récents seraient invisibles
         // dès que la table dépasse le garde-fou.
         return switch (view) {
@@ -342,7 +357,7 @@ public class WorkflowReadService {
                 yield dedupe(own);
             }
             case INBOX -> instances.findByStatus(InstanceStatus.ACTIVE).stream()
-                    .filter(instance -> isCurrentStepPooled(instance, viewer, ownersCache))
+                    .filter(instance -> isCurrentStepPooled(instance, viewer, rulesCache))
                     .sorted(BY_NEWEST)
                     .limit(MAX_SCAN)
                     .toList();
@@ -353,10 +368,10 @@ public class WorkflowReadService {
             WorkflowInstance instance,
             Viewer viewer,
             SearchCriteria criteria,
-            Map<UUID, Map<String, List<String>>> ownersCache) {
+            Map<UUID, DefinitionRules> rulesCache) {
         // Liste : étape courante seule (pas d'historique) — voit le dossier en boîte mais
         // pas les étapes traversées, réservées à la consultation directe.
-        if (!canRead(instance, viewer, ownersCache, false)) {
+        if (!canRead(instance, viewer, rulesCache, false)) {
             return false;
         }
         if (criteria.definitionKey() != null
@@ -387,7 +402,7 @@ public class WorkflowReadService {
     private boolean canRead(
             WorkflowInstance instance,
             Viewer viewer,
-            Map<UUID, Map<String, List<String>>> ownersCache,
+            Map<UUID, DefinitionRules> rulesCache,
             boolean includeTraversed) {
         if (viewer.admin() || viewer.auditor()) {
             return true;
@@ -400,67 +415,66 @@ public class WorkflowReadService {
         // Règle de lecture : rôle de l'étape courante (ou traversée en direct) dans le même
         // périmètre. Un dossier clos reste consultable par ceux qui l'ont traité : seule la
         // boîte collective (INBOX) est bornée aux dossiers ACTIVE.
-        return readableByRole(instance, viewer, ownersCache, includeTraversed);
+        return readableByRole(instance, viewer, rulesCache, includeTraversed);
     }
 
     /** Dossier en boîte collective : étape courante dont un rôle du demandeur est responsable. */
     private boolean isCurrentStepPooled(
             WorkflowInstance instance, Viewer viewer,
-            Map<UUID, Map<String, List<String>>> ownersCache) {
+            Map<UUID, DefinitionRules> rulesCache) {
         // La bannette ne contient que le travail encore à prendre : un dossier déjà imputé à
         // un collègue reste lisible en consultation directe, mais sort de la boîte collective.
         if (instance.getAssigneeId() != null
                 && !identityPolicy.matches(viewer.userId(), instance.getAssigneeId())) {
             return false;
         }
-        return readableByRole(instance, viewer, ownersCache, false);
+        return readableByRole(instance, viewer, rulesCache, false);
     }
 
     /**
-     * Lecture autorisée par rôle. {@code includeTraversed} étend la portée aux étapes
-     * traversées (historique) — pour la consultation directe, la boîte collective ne
-     * retenant que l'étape courante. Les collègues du rôle gardent la consultation directe
-     * d'un dossier imputé (suivi du travail délégué) ; c'est {@link #isCurrentStepPooled}
-     * qui l'exclut de la bannette.
+     * Lecture autorisée par rôle et par périmètre. {@code includeTraversed} étend la portée aux
+     * étapes traversées (historique) — pour la consultation directe, la boîte collective ne
+     * retenant que l'étape courante. Chaque étape est évaluée avec son propre périmètre
+     * ({@code scope:}) : un rôle suffit seulement si l'agent appartient aussi à la
+     * direction/bureau effectif de cette étape.
      * Le rôle réservé {@code ADMIN} n'est jamais compté comme responsable d'étape.
-     * Cloisonnement organisationnel : direction et bureau doivent correspondre (SEC-04).
      */
     private boolean readableByRole(
             WorkflowInstance instance,
             Viewer viewer,
-            Map<UUID, Map<String, List<String>>> ownersCache,
+            Map<UUID, DefinitionRules> rulesCache,
             boolean includeTraversed) {
         if (viewer.roles().isEmpty()) {
             return false;
         }
-        // Contrôle du périmètre organisationnel (direction et bureau)
-        if (instance.getScopeDirection() != null) {
-            if (viewer.direction() == null || !viewer.direction().equals(instance.getScopeDirection())) {
-                return false;
+        DefinitionRules definitionRules = rulesCache.computeIfAbsent(
+                instance.getDefinition().getId(), this::rulesByDefinition);
+        Set<String> keys = relevantStepKeys(instance, includeTraversed);
+        for (String key : keys) {
+            StepRules rules = definitionRules.byStep().get(key);
+            if (rules == null || rules.owners() == null) {
+                continue;
+            }
+            boolean owner = rules.owners().stream()
+                    .filter(role -> role != null && !"ADMIN".equalsIgnoreCase(role))
+                    .anyMatch(viewer.roles()::contains);
+            if (!owner) {
+                continue;
+            }
+            StepScopeResolver.Scope scope = scopeResolver.resolve(
+                    rules.scopeConfig(),
+                    instance.getVariables(),
+                    instance.getScopeDirection(),
+                    instance.getScopeBureau());
+            if (scope.permits(viewer.direction(), viewer.bureau())) {
+                return true;
             }
         }
-        if (instance.getScopeBureau() != null) {
-            if (viewer.bureau() == null || !viewer.bureau().equals(instance.getScopeBureau())) {
-                return false;
-            }
-        }
-        Set<String> owners = ownersOfRelevantSteps(instance, ownersCache, includeTraversed);
-        return viewer.roles().stream()
-                .filter(role -> role != null && !"ADMIN".equalsIgnoreCase(role))
-                .anyMatch(owners::contains);
+        return false;
     }
 
-    /**
-     * Rôles responsables des étapes pertinentes (courante, et traversées si demandé).
-     * Les {@code owners} d'une définition sont chargés <strong>une seule fois</strong>
-     * ({@code ownersCache}) : plus de requête d'étapes par instance.
-     */
-    private Set<String> ownersOfRelevantSteps(
-            WorkflowInstance instance,
-            Map<UUID, Map<String, List<String>>> ownersCache,
-            boolean includeTraversed) {
-        Map<String, List<String>> ownersByStep = ownersCache.computeIfAbsent(
-                instance.getDefinition().getId(), this::ownersByStep);
+    /** Étapes dont les responsables peuvent lire le dossier (courante, et traversées si demandé). */
+    private Set<String> relevantStepKeys(WorkflowInstance instance, boolean includeTraversed) {
         Set<String> keys = new HashSet<>();
         keys.add(instance.getCurrentStepKey());
         if (includeTraversed) {
@@ -474,23 +488,16 @@ public class WorkflowReadService {
                 }
             }
         }
-        Set<String> owners = new HashSet<>();
-        for (String key : keys) {
-            List<String> declared = ownersByStep.get(key);
-            if (declared != null) {
-                declared.stream()
-                        .filter(owner -> owner != null && !"ADMIN".equalsIgnoreCase(owner))
-                        .forEach(owners::add);
-            }
-        }
-        return owners;
+        return keys;
     }
 
-    private Map<String, List<String>> ownersByStep(UUID definitionId) {
-        return steps.findByDefinitionId(definitionId).stream()
-                .filter(step -> step.getOwners() != null)
+    private DefinitionRules rulesByDefinition(UUID definitionId) {
+        Map<String, StepRules> byStep = steps.findByDefinitionId(definitionId).stream()
                 .collect(Collectors.toMap(
-                        WorkflowStep::getStepKey, WorkflowStep::getOwners, (first, second) -> first));
+                        WorkflowStep::getStepKey,
+                        step -> new StepRules(step.getOwners(), step.getScopeConfig()),
+                        (first, second) -> first));
+        return new DefinitionRules(byStep);
     }
 
     private List<WorkflowInstance> dedupe(List<WorkflowInstance> instances) {

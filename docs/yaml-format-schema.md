@@ -58,15 +58,15 @@ est refusée à l'import (400). Une liste vide signifie « aucune condition auto
 | `type`                 | enum         | `START`, `TASK` ou `END`                                     |
 | `requiredDataOnValidate` | list[string] | Données obligatoires à toute action positive sur l'étape (absente, nulle ou blanche = 400 ; jamais contrôlé sur `REJETER`) |
 | `owners`               | list[string] | Rôles responsables de l'étape : boîte de réception **et** droit d'agir (`/start`, `/transition`). Absent = étape sans action possible (refus par défaut). Le rôle réservé `ADMIN` y est **interdit** (un administrateur n'est pas validateur) ; mappings métier à confirmer au §14 |
-| `scope`                | objet        | (facultatif) Périmètre de traitement de l'étape, voir ci-dessous. **Versionné mais non appliqué au filtrage des dossiers par le moteur actuel** |
+| `scope`                | objet        | (facultatif) Périmètre de traitement de l'étape, voir ci-dessous. **Appliqué à la bannette INBOX et au droit d'agir** |
 
 ### Bloc `scope` d'une étape (facultatif)
 
 Décrit la direction/bureau destinataire de l'étape. Le bloc est reconnu, validé,
-persisté (`workflow_step.scope_config`) et inclus dans l'empreinte d'import ; il est
-restitué par `GET /api/workflows/{key}`. **Le moteur ne l'utilise pas encore pour
-filtrer la boîte de réception** : la configuration est disponible pour une évolution
-ultérieure, sans effet sur les règles d'accès actuelles.
+persisté (`workflow_step.scope_config`), inclus dans l'empreinte d'import, restitué
+par `GET /api/workflows/{key}` et **appliqué par le moteur** : un dossier n'entre
+dans la bannette INBOX d'un agent, et celui-ci ne peut agir dessus, que si la
+direction et le bureau effectifs de l'étape correspondent à ceux portés par son jeton.
 
 | Champ                  | Type   | Règle                                                                 |
 |------------------------|--------|------------------------------------------------------------------------|
@@ -82,6 +82,17 @@ Contraintes :
 - `STATIC` refuse les expressions et exige `direction` non vide ;
 - `PAYLOAD_DYNAMIC` refuse `direction`/`bureau` et exige `direction_expression` ;
 - un mode inconnu, un champ inconnu ou une expression invalide = 400 à l'import.
+
+Résolution du périmètre effectif :
+
+- `INHERITED` (ou absence de bloc) reprend la direction/bureau du dossier ;
+- `STATIC` impose les codes déclarés (`bureau` absent = aucune contrainte de bureau) ;
+- `PAYLOAD_DYNAMIC` évalue les expressions contre les variables du dossier ; une
+  direction non résoluble (variable absente ou expression en erreur) rend l'étape
+  invisible et l'action refusée (refus par défaut, jamais d'élargissement) ;
+- les administrateurs et auditeurs conservent leur accès global ; l'initiateur garde
+  la consultation de son dossier, mais ne peut agir que s'il porte aussi le rôle et
+  le périmètre de l'étape courante.
 
 ```yaml
 scope:

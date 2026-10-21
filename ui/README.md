@@ -84,5 +84,6 @@ brouillon local ; rien n'est envoyé tant que l'import n'est pas confirmé.
 
 Le studio valide localement (clés, doublons, cibles, conditions, rôles `ADMIN`
 interdits, `scope`) et affiche les erreurs bloquantes et les avertissements. La
-validation serveur reste l'autorité finale. Le bloc `scope:` est versionné mais n'est
-pas encore appliqué au filtrage des dossiers par le moteur.
+validation serveur reste l'autorité finale. Le bloc `scope:` est versionné et appliqué
+par le moteur à la bannette INBOX comme au droit d'agir : le dossier n'apparaît qu'aux
+agents dont la direction/bureau correspondent au périmètre effectif de l'étape.

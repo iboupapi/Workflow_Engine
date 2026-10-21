@@ -89,4 +89,31 @@ public class ConditionEvaluatorService {
             throw new ConditionEvaluationException(normalized, e);
         }
     }
+
+    /**
+     * Évalue une expression SpEL textuelle (périmètre dynamique d'une étape) et renvoie sa
+     * valeur sous forme de chaîne. Toute erreur est levée en {@link ConditionEvaluationException} :
+     * l'appelant décide de refuser le périmètre plutôt que de l'élargir silencieusement.
+     *
+     * @return la valeur évaluée, ou {@code null} si l'expression est vide
+     */
+    public String evaluateText(String expression, Map<String, Object> variables) {
+        if (expression == null || expression.isBlank()) {
+            return null;
+        }
+        String normalized = SpelSecurityValidator.normalize(expression);
+        try {
+            Expression parsed = expressionCache.computeIfAbsent(
+                    normalized, parser::parseExpression);
+            SimpleEvaluationContext context =
+                    SimpleEvaluationContext.forReadOnlyDataBinding().build();
+            context.setVariable("variables", variables != null ? variables : Map.of());
+            Object value = parsed.getValue(context);
+            return value == null ? null : String.valueOf(value);
+        } catch (ParseException | EvaluationException e) {
+            log.warn("Évaluation SpEL textuelle impossible '{}' : {}.",
+                    normalized, e.getMessage());
+            throw new ConditionEvaluationException(normalized, e);
+        }
+    }
 }
