@@ -18,6 +18,8 @@ import sn.gouv.mfp.workflow.exception.WorkflowPayloadTooLargeException;
 import sn.gouv.mfp.workflow.exception.WorkflowQuotaExceededException;
 import sn.gouv.mfp.workflow.exception.WorkflowUnsupportedMediaTypeException;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
+import sn.gouv.mfp.workflow.web.auth.InvalidAdminCredentialsException;
+import sn.gouv.mfp.workflow.web.auth.AdminLoginConfigurationException;
 
 /**
  * Contrat d'erreur explicite de l'API (cahier de recette : un refus doit toujours être
@@ -28,6 +30,18 @@ import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
 public class WorkflowExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(WorkflowExceptionHandler.class);
+
+    @ExceptionHandler(InvalidAdminCredentialsException.class)
+    public ResponseEntity<ErrorBody> invalidAdminCredentials(InvalidAdminCredentialsException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(new ErrorBody("INVALID_CREDENTIALS", e.getMessage()));
+    }
+
+    @ExceptionHandler(AdminLoginConfigurationException.class)
+    public ResponseEntity<ErrorBody> invalidAdminLoginConfiguration(AdminLoginConfigurationException e) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new ErrorBody("ADMIN_LOGIN_CONFIGURATION", e.getMessage()));
+    }
 
     @ExceptionHandler(WorkflowNotFoundException.class)
     public ResponseEntity<ErrorBody> notFound(WorkflowNotFoundException e) {

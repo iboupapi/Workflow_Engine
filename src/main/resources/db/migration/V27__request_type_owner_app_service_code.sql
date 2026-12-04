@@ -1,0 +1,2 @@
+ALTER TABLE request_type ADD COLUMN IF NOT EXISTS owner_app VARCHAR(64);
+ALTER TABLE request_type ADD COLUMN IF NOT EXISTS service_code VARCHAR(64);

@@ -5,9 +5,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Contrats d'entrée de l'administration des E-Services : création d'un type de demande,
- * enregistrement d'un schéma de formulaire, puis publication d'une version qui assemble
- * type, formulaire et circuit (REQ-01, REQ-02, FRM-01).
+ * Contrats d'entrée de l'administration des demandes : création et mise à jour d'un
+ * type, enregistrement d'un schéma de formulaire, puis publication d'une version qui
+ * assemble type, formulaire, circuit et modèle de document (REQ-01, REQ-02, FRM-01).
  */
 public final class AdminDtos {
 
@@ -24,12 +24,34 @@ public final class AdminDtos {
             String label,
             @Schema(description = "Catégorie de rattachement (facultative).",
                     example = "Congés & absences")
-            String category) {
+            String category,
+            Integer processingDelayDays,
+            String assignedServiceId,
+            String notes) {
+        public CreateRequestTypeRequest(String typeKey, String label, String category) {
+            this(typeKey, label, category, null, null, null);
+        }
+    }
+
+    /** Mise à jour des métadonnées d'un type, sans toucher aux versions déjà publiées. */
+    @Schema(description = "Mise à jour des métadonnées d'un type de demande.")
+    public record UpdateRequestTypeRequest(
+            @Schema(description = "Libellé présenté à l'usager.") String label,
+            @Schema(description = "Catégorie de rattachement (facultative).") String category,
+            @Schema(description = "Direction émettrice par défaut, alimente le périmètre du dossier.",
+                    example = "DGFP") String direction,
+            @Schema(description = "Bureau émetteur par défaut (facultatif).") String bureau,
+            Integer processingDelayDays,
+            String assignedServiceId,
+            String notes) {
+        public UpdateRequestTypeRequest(String label, String category, String direction, String bureau) {
+            this(label, category, direction, bureau, null, null, null);
+        }
     }
 
     /**
-     * Enregistrement d'un schéma de formulaire : JSON Schema 2020-12 (validation serveur) et
-     * UI Schema (présentation). Le schéma est contrôlé avant d'être conservé.
+     * Enregistrement d'un schéma de formulaire : JSON Schema 2020-12 (validation serveur)
+     * et UI Schema (présentation). Le schéma est contrôlé avant d'être conservé.
      */
     @Schema(description = "Schéma de formulaire d'un type de demande.")
     public record CreateFormSchemaRequest(
@@ -57,6 +79,16 @@ public final class AdminDtos {
             @Schema(description = "Liaison des champs du formulaire vers les variables de décision "
                     + "du circuit (REQ-02), facultative.",
                     example = "{\"typeActe\": \"natureActe\"}")
-            Map<String, Object> fieldMapping) {
+            Map<String, Object> fieldMapping,
+            @Schema(description = "Modèle DOCX du document final (facultatif).")
+            UUID documentTemplateId,
+            @Schema(description = "Format du numéro officiel (facultatif, défaut "
+                    + "ACT-{YYYY}-{DIRECTION}-{SEQ:4}).",
+                    example = "ACTE/{YYYY}/{DIRECTION}/{SEQ:4}")
+            String documentNumberPattern,
+            @Schema(description = "Correspondance placeholders du modèle -> champs du formulaire "
+                    + "ou valeurs système (facultative).",
+                    example = "{\"nom\": \"form:nom\", \"numero\": \"system:number\"}")
+            Map<String, Object> documentMapping) {
     }
 }

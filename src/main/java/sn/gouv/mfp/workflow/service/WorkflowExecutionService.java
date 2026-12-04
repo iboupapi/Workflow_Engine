@@ -35,6 +35,9 @@ import sn.gouv.mfp.workflow.repository.WorkflowHistoryRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowInstanceRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowStepRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowTransitionRepository;
+import sn.gouv.mfp.workflow.service.effect.RecordRejectEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.WorkflowEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.WorkflowEffectRegistry;
 
 /**
  * Étape 3 — chef d'orchestre du moteur : initiation des dossiers et exécution des transitions.
@@ -91,6 +94,12 @@ public class WorkflowExecutionService {
      */
     public static final String IMPUTE_ACTION = "IMPUTER";
 
+    /**
+     * Action de traitement LETTRE (Sprint 5) : passage à la rédaction d'un projet de
+     * lettre. Historisée avec {@code treatment_type = LETTRE} dans {@code workflow_history}.
+     */
+    public static final String LETTER_ACTION = "LETTRE";
+
     /** Clé de variable portant la personne désignée par une imputation. */
     public static final String ASSIGNEE_VARIABLE = "assignee";
 
@@ -105,6 +114,7 @@ public class WorkflowExecutionService {
     private final ConditionEvaluatorService conditionEvaluator;
     private final IdentityPolicy identityPolicy;
     private final StepScopeResolver scopeResolver;
+    private final WorkflowEffectRegistry effectRegistry;
     private final ApplicationEventPublisher events;
 
     public WorkflowExecutionService(
@@ -116,6 +126,7 @@ public class WorkflowExecutionService {
             ConditionEvaluatorService conditionEvaluator,
             IdentityPolicy identityPolicy,
             StepScopeResolver scopeResolver,
+            WorkflowEffectRegistry effectRegistry,
             ApplicationEventPublisher events) {
         this.definitions = definitions;
         this.steps = steps;
@@ -125,6 +136,7 @@ public class WorkflowExecutionService {
         this.conditionEvaluator = conditionEvaluator;
         this.identityPolicy = identityPolicy;
         this.scopeResolver = scopeResolver;
+        this.effectRegistry = effectRegistry;
         this.events = events;
     }
 
@@ -329,8 +341,11 @@ public class WorkflowExecutionService {
                 .orElseThrow(() -> new WorkflowInstanceNotFoundException(
                         "Aucune instance de workflow pour l'id '" + instanceId + "'"));
 
-        // Garde 1 : seul un dossier actif peut avancer (idempotence).
-        if (instance.getStatus() != InstanceStatus.ACTIVE) {
+        // Garde 1 : seuls un dossier actif ou un projet enfant en circuit (EN_CIRCUIT,
+        // Sprint 6) peuvent avancer (idempotence). LETTRE, CLOTURE, DELIVRE, COMPLETED...
+        // sont des états figés : 409.
+        if (instance.getStatus() != InstanceStatus.ACTIVE
+                && instance.getStatus() != InstanceStatus.EN_CIRCUIT) {
             throw new WorkflowConflictException("Le dossier " + instanceId
                     + " n'est plus actif (statut " + instance.getStatus() + ")");
         }
@@ -409,8 +424,23 @@ public class WorkflowExecutionService {
             instance.setStatus(InstanceStatus.COMPLETED);
         }
 
+        // Exécution des effets déclarés sur la transition dans l'ordre (APRÈS mise à jour du statut)
+        if (selected.getEffects() != null && !selected.getEffects().isEmpty()) {
+            for (Map<String, Object> effectMap : selected.getEffects()) {
+                String type = (String) effectMap.get("type");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> params = (Map<String, Object>) effectMap.get("params");
+                WorkflowEffectExecutor executor = effectRegistry.get(type);
+                if (executor != null) {
+                    executor.execute(instance, selected, params, actorId);
+                } else {
+                    throw new WorkflowValidationException("Type d'effet non supporté : '" + type + "'");
+                }
+            }
+        }
+
         // Marqueur de traitement dynamique (setsHandler: true)
-        if (selected.isSetsHandler()) {
+        if (selected.isSetsHandler() && instance.getHandlerActorId() == null) {
             instance.setHandlerActorId(actorId);
             instance.setHandlerStepKey(fromStep);
         }
@@ -447,6 +477,32 @@ public class WorkflowExecutionService {
         history.setActorId(actorId);
         history.setToActorId(toActor);
         history.setComment(comment);
+
+        // Sprint 5 : historisation des traitements (REJET, COMMISSION, LETTRE).
+        // Les effets RECORD_REJECT / RECORD_COMMISSION ont posé des clés réservées
+        // dans les variables du dossier ; on les lit puis on les consomme pour
+        // ne pas les exposer comme variables métier.
+        if (instance.getVariables() != null) {
+            Object treatmentType = instance.getVariables()
+                    .remove(RecordRejectEffectExecutor.TREATMENT_TYPE_VARIABLE);
+            Object reasonCode = instance.getVariables()
+                    .remove(RecordRejectEffectExecutor.REJECTION_REASON_VARIABLE);
+            if (treatmentType != null) {
+                history.setTreatmentType(String.valueOf(treatmentType));
+                history.setObservation(comment);
+                if (reasonCode != null) {
+                    history.setRejectionReasonCode(String.valueOf(reasonCode));
+                }
+            } else if (LETTER_ACTION.equalsIgnoreCase(action)) {
+                // LETTRE : historisé par détection du nom d'action (pas d'effet dédié).
+                history.setTreatmentType("LETTRE");
+                history.setObservation(comment);
+            }
+        } else if (LETTER_ACTION.equalsIgnoreCase(action)) {
+            history.setTreatmentType("LETTRE");
+            history.setObservation(comment);
+        }
+
         histories.save(history);
 
         log.info("Dossier {} : '{}' par '{}' ({} -> {}), statut {}",

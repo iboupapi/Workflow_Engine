@@ -17,14 +17,18 @@ export type StepType = NonNullable<Schemas['StepView']['type']>
 export type InstanceView = 'MINE' | 'INBOX' | 'ALL'
 
 /** Dossier en circulation. */
-export type WorkflowInstance = Present<Schemas['WorkflowInstanceResponse']>
+export type WorkflowInstance = Present<Schemas['WorkflowInstanceResponse']> & {
+  dossierNumber?: string | null
+}
 
 /** Etape d'un circuit : le perimetre `scope` est un bloc libre du YAML, nullable. */
 export type StepView = Omit<Present<Schemas['StepView']>, 'scope'> & {
   scope: Record<string, unknown> | null
 }
 
-export type TransitionView = Present<Schemas['TransitionView']>
+export type TransitionView = Omit<Present<Schemas['TransitionView']>, 'effects'> & {
+  effects?: unknown[]
+}
 
 export type EntryPoint = Present<Schemas['EntryPoint']>
 
@@ -46,8 +50,9 @@ export type TransitionRequest = Schemas['TransitionRequest']
 export interface DefinitionView
   extends Omit<
     Present<Schemas['DefinitionView']>,
-    'entryPoints' | 'variables' | 'steps' | 'transitions'
+    'entryPoints' | 'variables' | 'steps' | 'transitions' | 'document'
   > {
+  document?: Record<string, unknown> | null
   entryPoints: EntryPoint[]
   variables: VariableDeclaration[]
   steps: StepView[]
@@ -157,20 +162,55 @@ export type AdminRequestTypeView = Omit<
   definitionKey: string | null
 }
 
+/** Modele DOCX depose pour le document final d'un type de demande. */
+export type DocumentTemplateView = Present<Schemas['DocumentTemplateView']>
+
+/** Correspondance placeholder -> champ du formulaire, valeur systeme ou litteral. */
+export type DocumentMapping = Record<string, string>
+
+/** Corps de la mise a jour des metadonnees et du perimetre d'un type de demande. */
+export type UpdateRequestTypeRequest = Schemas['UpdateRequestTypeRequest'] & {
+  processingDelayDays?: number | null
+  assignedServiceId?: string | null
+  notes?: string | null
+}
+
 /** Type de demande rouvert dans l'editeur : version en vigueur et son formulaire. */
 export type AdminRequestTypeDetailView = Omit<
   Present<Schemas['AdminRequestTypeDetailView']>,
-  'category' | 'status' | 'version' | 'publishedAt' | 'definitionKey' | 'fieldMapping'
-  | 'jsonSchema' | 'uiSchema'
+  | 'category'
+  | 'status'
+  | 'version'
+  | 'publishedAt'
+  | 'definitionKey'
+  | 'fieldMapping'
+  | 'jsonSchema'
+  | 'uiSchema'
+  | 'direction'
+  | 'bureau'
+  | 'documentTemplate'
+  | 'documentNumberPattern'
+  | 'documentMapping'
+  | 'processingDelayDays'
+  | 'assignedServiceId'
+  | 'notes'
 > & {
   category: string | null
   status: RequestTypeStatus
   version: number | null
   publishedAt: string | null
   definitionKey: string | null
+  direction: string | null
+  bureau: string | null
   fieldMapping: Record<string, string> | null
   jsonSchema: JsonSchema | null
   uiSchema: UiSchema | null
+  documentTemplate: DocumentTemplateView | null
+  documentNumberPattern: string | null
+  documentMapping: DocumentMapping | null
+  processingDelayDays: number | null
+  assignedServiceId: string | null
+  notes: string | null
 }
 
 /** Schema de formulaire enregistre : son identifiant sert a la publication. */
@@ -189,7 +229,12 @@ export type DeployedWorkflowView = Present<Schemas['DeployedWorkflowView']>
 export type ImportedWorkflow = Present<Schemas['WorkflowDefinitionResponse']>
 
 /** Corps des endpoints d'administration : tous les champs restent facultatifs. */
-export type CreateRequestTypeRequest = Schemas['CreateRequestTypeRequest']
+export type CreateRequestTypeRequest = Schemas['CreateRequestTypeRequest'] & {
+  processingDelayDays?: number | null
+  assignedServiceId?: string | null
+  notes?: string | null
+}
+
 
 /**
  * Formulaire soumis a la publication. Le JSON Schema est type localement (comme pour
@@ -205,9 +250,10 @@ export type CreateFormSchemaRequest = Omit<
 
 export type PublishRequestTypeVersionRequest = Omit<
   Schemas['PublishRequestTypeVersionRequest'],
-  'fieldMapping'
+  'fieldMapping' | 'documentMapping'
 > & {
-  fieldMapping?: Record<string, string>
+  fieldMapping?: DocumentMapping
+  documentMapping?: DocumentMapping
 }
 
 /** Sous-ensemble du JSON Schema utilise par le rendu (les autres mots-cles sont ignores). */

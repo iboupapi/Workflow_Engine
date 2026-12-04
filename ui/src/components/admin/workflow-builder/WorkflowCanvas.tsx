@@ -55,7 +55,7 @@ function StepLabel({
   return (
     <div
       onClick={onSelect}
-      className={`min-w-44 cursor-pointer rounded-md border px-3 py-2 text-left transition-shadow ${
+      className={`workflow-map-node min-w-44 cursor-pointer rounded-md border px-3 py-2 text-left transition-shadow ${
         TYPE_TONE[step.type]
       } ${selected ? 'ring-2 ring-mfp-green ring-offset-2' : ''}`}
     >
@@ -87,7 +87,7 @@ function VirtualLabel({ target }: { target: string }) {
     RESPONSABLE_TRAITEMENT: 'Responsable du traitement',
   }
   return (
-    <div className="min-w-40 rounded-md border border-dashed border-line-strong bg-surface-muted px-3 py-2 text-left">
+    <div className="workflow-map-virtual min-w-40 rounded-md border border-dashed border-line-strong bg-surface-muted px-3 py-2 text-left">
       <div className="font-mono text-[10px] text-ink-muted">{target}</div>
       <div className="text-xs text-ink">{labels[target] ?? 'Cible virtuelle'}</div>
     </div>
@@ -209,7 +209,7 @@ function buildGraph(
         strokeWidth: inSelection ? 3 : 1.5,
         strokeDasharray: transition.target === 'RESPONSABLE_TRAITEMENT' ? '6 4' : undefined,
       },
-      labelStyle: { fontSize: 10, fill: '#1d1d1b' },
+      labelStyle: { fontSize: 12, fill: '#1d1d1b' },
       labelBgStyle: { fill: '#ffffed', fillOpacity: 0.9 },
       className: inSelection ? 'workflow-edge-selected' : undefined,
     }
@@ -237,7 +237,7 @@ export function WorkflowCanvas({
   )
 
   return (
-    <div className="h-[640px] w-full overflow-hidden rounded-md border border-line bg-surface">
+    <div className="admin-workflow-canvas h-[640px] w-full overflow-hidden rounded-md border border-line bg-surface">
       <ReactFlow
         nodes={graph.nodes}
         edges={graph.edges}

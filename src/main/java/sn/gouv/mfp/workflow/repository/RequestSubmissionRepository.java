@@ -9,6 +9,8 @@ import sn.gouv.mfp.workflow.domain.request.RequestSubmissionStatus;
 
 public interface RequestSubmissionRepository extends JpaRepository<RequestSubmission, UUID> {
 
+    boolean existsByRequestTypeVersionId(UUID requestTypeVersionId);
+
     /**
      * Saisies d'un demandeur pour un statut donné, de la plus récente à la plus ancienne :
      * ce que l'usager peut reprendre (brouillons) ou consulter (demandes soumises).

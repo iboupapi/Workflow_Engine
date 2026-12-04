@@ -25,6 +25,8 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import sn.gouv.mfp.workflow.domain.definition.VariableDeclaration;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowDefinition;
+import org.springframework.mock.web.MockMultipartFile;
+import sn.gouv.mfp.workflow.domain.document.DocumentTemplate;
 import sn.gouv.mfp.workflow.domain.request.FormSchema;
 import sn.gouv.mfp.workflow.domain.request.RequestType;
 import sn.gouv.mfp.workflow.domain.request.RequestTypeStatus;
@@ -32,11 +34,13 @@ import sn.gouv.mfp.workflow.domain.request.RequestTypeVersion;
 import sn.gouv.mfp.workflow.exception.WorkflowConflictException;
 import sn.gouv.mfp.workflow.exception.WorkflowNotFoundException;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
+import sn.gouv.mfp.workflow.repository.DocumentTemplateRepository;
 import sn.gouv.mfp.workflow.repository.FormSchemaRepository;
 import sn.gouv.mfp.workflow.repository.RequestTypeRepository;
 import sn.gouv.mfp.workflow.repository.RequestTypeVersionRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowDefinitionRepository;
 import sn.gouv.mfp.workflow.service.FormSchemaValidationService;
+import sn.gouv.mfp.workflow.service.document.DocxTemplateParser;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.AdminRequestTypeDetailView;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.AdminRequestTypeView;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.DeployedWorkflowView;
@@ -62,6 +66,12 @@ class AdminRequestTypeServiceTest {
 
     @Mock
     private WorkflowDefinitionRepository definitions;
+
+    @Mock
+    private DocumentTemplateRepository templates;
+
+    @Mock
+    private DocxTemplateParser docxParser;
 
     @Mock
     private FormSchemaValidationService schemaValidation;
@@ -290,6 +300,104 @@ class AdminRequestTypeServiceTest {
     }
 
     @Test
+    void updateMetadata_shouldStoreTheDefaultPerimeter() {
+        RequestType type = givenType(RequestTypeStatus.DRAFT);
+
+        AdminRequestTypeView view = service.updateMetadata(
+                type.getId(), "  Nouveau libellé ", "Catégorie", " DGFP ", " BUREAU_SOLDE ");
+
+        assertThat(type.getLabel()).isEqualTo("Nouveau libellé");
+        assertThat(type.getDirection()).isEqualTo("DGFP");
+        assertThat(type.getBureau()).isEqualTo("BUREAU_SOLDE");
+        assertThat(view.label()).isEqualTo("Nouveau libellé");
+    }
+
+    @Test
+    void uploadDocumentTemplate_shouldStoreTheDocxAndItsPlaceholders() {
+        when(docxParser.placeholders(any())).thenReturn(List.of("nom", "numero"));
+        when(templates.saveAndFlush(any(DocumentTemplate.class))).thenAnswer(invocation -> {
+            DocumentTemplate template = invocation.getArgument(0);
+            template.setId(UUID.randomUUID());
+            return template;
+        });
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "modele.docx", "application/octet-stream", "PK-docx".getBytes());
+
+        var view = service.uploadDocumentTemplate(file);
+
+        assertThat(view.id()).isNotNull();
+        assertThat(view.filename()).isEqualTo("modele.docx");
+        assertThat(view.placeholders()).containsExactly("nom", "numero");
+        assertThat(view.sha256Hash()).matches("[0-9a-f]{64}");
+        assertThat(view.sizeBytes()).isEqualTo(file.getSize());
+    }
+
+    @Test
+    void uploadDocumentTemplate_shouldRejectANonDocxFile() {
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "modele.pdf", "application/pdf", "%PDF-1.7".getBytes());
+
+        assertThatThrownBy(() -> service.uploadDocumentTemplate(file))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining(".docx");
+        verify(templates, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void publish_shouldAttachTheTemplatePatternAndMapping() {
+        RequestType type = givenType(RequestTypeStatus.DRAFT);
+        FormSchema schema = givenSchema();
+        givenDefinition("E_SERVICE_DEMANDE", 1, List.of());
+        DocumentTemplate template = new DocumentTemplate();
+        template.setId(UUID.randomUUID());
+        template.setPlaceholders(List.of("nom"));
+        when(templates.findById(template.getId())).thenReturn(Optional.of(template));
+
+        service.publish(
+                type.getId(), schema.getId(), "E_SERVICE_DEMANDE", null,
+                template.getId(), "ACTE/{YYYY}/{DIRECTION}/{SEQ:4}",
+                Map.of("nom", "form:dateDebut"));
+
+        ArgumentCaptor<RequestTypeVersion> saved = ArgumentCaptor.forClass(RequestTypeVersion.class);
+        verify(versions).saveAndFlush(saved.capture());
+        assertThat(saved.getValue().getDocumentTemplate()).isSameAs(template);
+        assertThat(saved.getValue().getDocumentNumberPattern())
+                .isEqualTo("ACTE/{YYYY}/{DIRECTION}/{SEQ:4}");
+        assertThat(saved.getValue().getDocumentMapping())
+                .containsEntry("nom", "form:dateDebut");
+    }
+
+    @Test
+    void publish_shouldRejectAMappingForAPlaceholderAbsentFromTheTemplate() {
+        RequestType type = givenType(RequestTypeStatus.DRAFT);
+        FormSchema schema = givenSchema();
+        givenDefinition("E_SERVICE_DEMANDE", 1, List.of());
+        DocumentTemplate template = new DocumentTemplate();
+        template.setId(UUID.randomUUID());
+        template.setPlaceholders(List.of("nom"));
+        when(templates.findById(template.getId())).thenReturn(Optional.of(template));
+
+        assertThatThrownBy(() -> service.publish(
+                        type.getId(), schema.getId(), "E_SERVICE_DEMANDE", null,
+                        template.getId(), null, Map.of("absent", "form:dateDebut")))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("ne figure pas dans le modèle");
+    }
+
+    @Test
+    void publish_shouldRejectANumberPatternWithoutSequence() {
+        RequestType type = givenType(RequestTypeStatus.DRAFT);
+        FormSchema schema = givenSchema();
+        givenDefinition("E_SERVICE_DEMANDE", 1, List.of());
+
+        assertThatThrownBy(() -> service.publish(
+                        type.getId(), schema.getId(), "E_SERVICE_DEMANDE", null,
+                        null, "ACTE/{YYYY}/{DIRECTION}", null))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("{SEQ}");
+    }
+
+    @Test
     void deployedWorkflows_shouldListTheLatestVersionOfEachKey() {
         WorkflowDefinition definition = givenDefinition("E_SERVICE_DEMANDE", 3, List.of());
         when(definitions.findLatestVersionPerKey()).thenReturn(List.of(definition));
@@ -336,3 +444,4 @@ class AdminRequestTypeServiceTest {
         return definition;
     }
 }
+

@@ -1,0 +1,223 @@
+# ==============================================================================
+# E-SERVICES v2 - Circuit des demandes citoyennes (CIBLE SPRINT 1)
+# Changements par rapport à v1 :
+# - Bloc effects: ajouté (événements de traitement BF-15-BF-17)
+# - Action LETTRE: ajoutée avec effet CREER_ENFANT (BF-20-BF-26)
+# - Action COMMISSION: ajoutée (BF-15)
+# ==============================================================================
+definition:
+  key: "E_SERVICE_DEMANDE"
+  name: "Circuit des demandes E-Service"
+  version: 2
+
+settings:
+  resumeStrategyDefault: "FROM_START"
+
+entryPoints:
+  - role: "CITOYEN"
+    startStepKey: "DEPOT_CITOYEN"
+
+variables:
+  - key: "assignee"
+    type: "string"
+
+steps:
+  - key: "DEPOT_CITOYEN"
+    name: "Dépôt citoyen"
+    type: "START"
+    owners:
+      - "CITOYEN"
+
+  - key: "CHEF_DIVISION"
+    name: "Chef de division"
+    type: "TASK"
+    owners:
+      - "CHEF_DIVISION"
+
+  - key: "AGENT_TRAITEMENT"
+    name: "Agent traitant"
+    type: "TASK"
+    owners:
+      - "AGENT_TRAITEMENT"
+
+  - key: "DLEC"
+    name: "Direction DLEC"
+    type: "TASK"
+    owners:
+      - "DLEC"
+
+  - key: "DGFP"
+    name: "Direction de la Fonction Publique"
+    type: "TASK"
+    owners:
+      - "DGFP"
+
+  - key: "SG"
+    name: "Secrétariat général"
+    type: "TASK"
+    owners:
+      - "SG"
+
+  - key: "DEMANDE_TRAITEE"
+    name: "Demande traitée"
+    type: "END"
+
+document:
+  numberPattern: "DEMANDE-{YYYY}-{DIRECTION}-{SEQ:4}"
+  numberScope: "DGFP"
+  verification:
+    enabled: true
+    position: "bottom-left"
+
+transitions:
+  - source: "DEPOT_CITOYEN"
+    action: "SOUMETTRE"
+    target: "CHEF_DIVISION"
+    ui:
+      label: "Soumettre la demande"
+      tone: "success"
+
+  - source: "CHEF_DIVISION"
+    action: "IMPUTER"
+    target: "AGENT_TRAITEMENT"
+    ui:
+      label: "Transmettre à un agent"
+      tone: "info"
+      imputation: true
+
+  - source: "AGENT_TRAITEMENT"
+    action: "VALIDER"
+    target: "CHEF_DIVISION"
+    setsHandler: true
+    ui:
+      label: "Valider le traitement"
+      tone: "success"
+
+  - source: "CHEF_DIVISION"
+    action: "VALIDER"
+    target: "DLEC"
+    condition: "#variables['assignee'] == null"
+    setsHandler: true
+    ui:
+      label: "Valider le dossier"
+      tone: "success"
+
+  - source: "CHEF_DIVISION"
+    action: "VALIDER"
+    target: "DLEC"
+    condition: "#variables['assignee'] != null"
+    ui:
+      label: "Valider le dossier"
+      tone: "success"
+
+  - source: "DLEC"
+    action: "VALIDER"
+    target: "DGFP"
+    ui:
+      label: "Valider et transmettre à la DGFP"
+      tone: "success"
+
+  - source: "DGFP"
+    action: "VALIDER"
+    target: "SG"
+    ui:
+      label: "Valider et transmettre au SG"
+      tone: "success"
+
+  # --- Nouvelle action LETTRE (BF-20-BF-26) ---
+  - source: "SG"
+    action: "LETTRE"
+    target: "DEMANDE_TRAITEE"
+    effects:
+      - type: CREER_ENFANT  # Crée le projet de lettre (workflow enfant)
+        params:
+          workflowKey: "PROJET_LETTRE"
+    ui:
+      label: "Créer le projet de lettre"
+      tone: "info"
+      confirm: "Confirmer la création du projet de lettre ?"
+
+  - source: "SG"
+    action: "VALIDER"
+    target: "DEMANDE_TRAITEE"
+    ui:
+      label: "Signer et clôturer"
+      tone: "success"
+      confirm: "Confirmer la clôture du dossier ?"
+
+  # --- Événements de traitement (BF-15-BF-17) ---
+  - source: "DLEC"
+    action: "REJET"
+    target: "RESPONSABLE_TRAITEMENT"
+    effects:
+      - RECORD_REJECT  # BF-16 : historisation du traitement
+    ui:
+      label: "Renvoyer au responsable du traitement"
+      tone: "danger"
+      comment:
+        required: true
+
+  - source: "DGFP"
+    action: "REJET"
+    target: "RESPONSABLE_TRAITEMENT"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer au responsable du traitement"
+      tone: "danger"
+      comment:
+        required: true
+
+  - source: "SG"
+    action: "REJET"
+    target: "RESPONSABLE_TRAITEMENT"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer au responsable du traitement"
+      tone: "danger"
+      comment:
+        required: true
+
+  # --- Événement COMMISSION (BF-15) ---
+  - source: "DGFP"
+    action: "COMMISSION"
+    target: "DGFP"  # Pas de changement d'étape
+    effects:
+      - RECORD_COMMISSION  # BF-16 : historisation
+    ui:
+      label: "Envoyer en commission"
+      tone: "warning"
+      comment:
+        required: true
+
+  # --- Rejets usagers (BF-19) ---
+  - source: "DLEC"
+    action: "REJET_USAGER"
+    target: "INITIATEUR"
+    ui:
+      label: "Demander correction"
+      tone: "warning"
+      confirm: "Renvoyer la demande au citoyen pour correction ?"
+      comment:
+        required: true
+
+  - source: "DGFP"
+    action: "REJET_USAGER"
+    target: "INITIATEUR"
+    ui:
+      label: "Demander correction"
+      tone: "warning"
+      confirm: "Renvoyer la demande au citoyen pour correction ?"
+      comment:
+        required: true
+
+  - source: "SG"
+    action: "REJET_USAGER"
+    target: "INITIATEUR"
+    ui:
+      label: "Demander correction"
+      tone: "warning"
+      confirm: "Renvoyer la demande au citoyen pour correction ?"
+      comment:
+        required: true

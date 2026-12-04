@@ -15,7 +15,7 @@ export function CatalogView({
   if (!authenticated) {
     return (
       <div className="rounded-lg border border-line bg-surface-muted p-6 text-sm text-ink-muted">
-        Choisissez un jeton ci-dessus pour consulter le catalogue des demandes.
+        Authentifiez-vous pour consulter le catalogue des demandes.
       </div>
     )
   }

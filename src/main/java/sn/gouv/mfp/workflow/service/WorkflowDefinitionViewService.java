@@ -65,7 +65,8 @@ public class WorkflowDefinitionViewService {
                                 transition.getTargetStepKey(),
                                 transition.getConditionExpression(),
                                 transition.isSetsHandler(),
-                                transition.getUiConfig()))
+                                transition.getUiConfig(),
+                                transition.getEffects()))
                         .sorted(Comparator.comparing(TransitionView::source)
                                 .thenComparing(TransitionView::action)
                                 .thenComparing(TransitionView::target))
@@ -75,6 +76,7 @@ public class WorkflowDefinitionViewService {
                 definition.getVersion(),
                 definition.getName(),
                 definition.getSettings(),
+                definition.getDocumentConfig(),
                 definition.getEntryPoints() != null ? definition.getEntryPoints() : List.of(),
                 definition.getVariableDeclarations() != null
                         ? definition.getVariableDeclarations()
@@ -89,10 +91,16 @@ public class WorkflowDefinitionViewService {
             Integer version,
             String name,
             Map<String, Object> settings,
+            Map<String, Object> document,
             List<EntryPoint> entryPoints,
             List<VariableDeclaration> variables,
             List<StepView> steps,
             List<TransitionView> transitions) {
+        public DefinitionView(String key, Integer version, String name, Map<String, Object> settings,
+                List<EntryPoint> entryPoints, List<VariableDeclaration> variables,
+                List<StepView> steps, List<TransitionView> transitions) {
+            this(key, version, name, settings, null, entryPoints, variables, steps, transitions);
+        }
     }
 
     /** Étape exposée : nature, rôles responsables, données obligatoires et périmètre. */
@@ -120,6 +128,11 @@ public class WorkflowDefinitionViewService {
             String target,
             String condition,
             boolean setsHandler,
-            Map<String, Object> ui) {
+            Map<String, Object> ui,
+            List<Map<String, Object>> effects) {
+        public TransitionView(String source, String action, String target, String condition,
+                boolean setsHandler, Map<String, Object> ui) {
+            this(source, action, target, condition, setsHandler, ui, null);
+        }
     }
 }

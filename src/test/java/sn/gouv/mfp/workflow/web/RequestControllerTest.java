@@ -133,6 +133,17 @@ class RequestControllerTest {
     }
 
     @Test
+    void types_shouldFilterByAppAndService() throws Exception {
+        when(submissions.publishedTypes("E_SERVICES", "RH"))
+                .thenReturn(List.of(new TypeView(UUID.randomUUID(), TYPE, "Attestation", "RH")));
+
+        mockMvc.perform(get("/api/request-types").param("app", "E_SERVICES").param("service", "RH"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].key").value(TYPE))
+                .andExpect(jsonPath("$[0].label").value("Attestation"));
+    }
+
+    @Test
     void form_shouldReturnTheActiveSchemaAndUiSchema() throws Exception {
         when(submissions.activeForm(TYPE)).thenReturn(new FormView(
                 TYPE,

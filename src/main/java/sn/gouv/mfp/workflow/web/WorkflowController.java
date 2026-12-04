@@ -35,6 +35,7 @@ import sn.gouv.mfp.workflow.service.WorkflowReadService.HistoryResponse;
 import sn.gouv.mfp.workflow.service.WorkflowReadService.InstanceView;
 import sn.gouv.mfp.workflow.service.WorkflowReadService.SearchCriteria;
 import sn.gouv.mfp.workflow.service.WorkflowReadService.Viewer;
+import sn.gouv.mfp.workflow.service.effect.RecordRejectEffectExecutor;
 import sn.gouv.mfp.workflow.web.dto.WorkflowDtos.StartWorkflowRequest;
 import sn.gouv.mfp.workflow.web.dto.WorkflowDtos.TransitionRequest;
 import sn.gouv.mfp.workflow.web.dto.WorkflowDtos.WorkflowInstanceResponse;
@@ -143,12 +144,21 @@ public class WorkflowController {
             @RequestBody TransitionRequest request,
             Authentication authentication) {
         Viewer viewer = Viewer.from(authentication);
+        // Sprint 5 : transmet le code du motif de rejet via une clé réservée dans les
+        // variables, lue puis consommée par l'écriture d'historique (RECORD_REJECT).
+        Map<String, Object> variables = request.variables() != null
+                ? new java.util.HashMap<>(request.variables())
+                : new java.util.HashMap<>();
+        if (request.rejectionReasonCode() != null && !request.rejectionReasonCode().isBlank()) {
+            variables.put(RecordRejectEffectExecutor.REJECTION_REASON_VARIABLE,
+                    request.rejectionReasonCode());
+        }
         WorkflowInstance instance = executionService.executeTransition(
                 instanceId,
                 request.action(),
                 requestActor.resolve(authentication, request.actorId()),
                 request.comment(),
-                request.variables(),
+                variables,
                 viewer.roles(),
                 viewer.direction(),
                 viewer.bureau());

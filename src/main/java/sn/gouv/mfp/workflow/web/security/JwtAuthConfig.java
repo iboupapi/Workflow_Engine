@@ -37,6 +37,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import sn.gouv.mfp.workflow.web.auth.AdminLoginProperties;
 
 /**
  * Validation multi-émetteurs des jetons JWT (cahier de recette 2.2 à 2.4 : signature,
@@ -49,7 +50,8 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
  * vérifiée au démarrage par {@link SecurityGuardrail}.
  */
 @Configuration
-@EnableConfigurationProperties({JwtProperties.class, AdminProperties.class, IdentityProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, AdminProperties.class, IdentityProperties.class,
+        AdminLoginProperties.class})
 public class JwtAuthConfig {
 
     private final BearerTokenResolver bearerResolver = new DefaultBearerTokenResolver();

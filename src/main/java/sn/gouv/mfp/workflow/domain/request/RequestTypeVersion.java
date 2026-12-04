@@ -21,6 +21,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Type;
 import org.hibernate.type.SqlTypes;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowDefinition;
+import sn.gouv.mfp.workflow.domain.document.DocumentTemplate;
 
 /**
  * Version publiée d'un type de demande : elle fige, pour un type donné, le formulaire
@@ -74,6 +75,27 @@ public class RequestTypeVersion {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "field_mapping", columnDefinition = "jsonb")
     private Map<String, Object> fieldMapping;
+
+    /**
+     * Modèle DOCX utilisé pour produire le document final (facultatif). Nul : le moteur
+     * conserve son rendu PDF intégré.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "document_template_id")
+    private DocumentTemplate documentTemplate;
+
+    /** Format du numéro officiel (ex. {@code ACTE/{YYYY}/{DIRECTION}/{SEQ:4}}). */
+    @Column(name = "document_number_pattern", length = 128)
+    private String documentNumberPattern;
+
+    /**
+     * Correspondance entre placeholders du modèle et champs du formulaire ou valeurs
+     * système ({@code form:nom}, {@code system:number}, ...). Facultative.
+     */
+    @Type(JsonType.class)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "document_mapping", columnDefinition = "jsonb")
+    private Map<String, Object> documentMapping;
 
     /**
      * Horodatage de publication. Une version non publiée (nulle) n'est jamais servie aux

@@ -9,8 +9,9 @@
 #
 # AUCUN import automatique de circuit : le pilote doit etre importe une fois, sans quoi
 # GET /api/workflows/E_SERVICE_DEMANDE et POST .../start repondent 404. L'import exige un
-# administrateur NOMME : definir ADMIN_SUBJECTS=<emetteur>:<sub> (ex. ADMIN_SUBJECTS=test:dev-dgfp
-# pour le jeton de developpement du role DGFP, dont le sub est `dev-dgfp`), puis :
+# administrateur NOMME. Le compte de démonstration `admin` utilise le sujet `test:admin`.
+# Si ADMIN_SUBJECTS remplace la valeur par défaut, il doit inclure `test:admin` pour
+# autoriser le JWT émis par /api/auth/login ; les sujets DGFP préexistants restent possibles.
 #   curl -X POST http://localhost:8080/api/admin/workflows/import \
 #     -H "Authorization: Bearer <jeton administrateur>" \
 #     -H "Content-Type: application/x-yaml" \
@@ -22,6 +23,7 @@
 # ==============================================================================
 auth:
   admin:
+    subjects: ${ADMIN_SUBJECTS:test:admin}
     # Seul l'émetteur local d'agents peut porter des administrateurs : un jeton de
     # l'émetteur « usagers » ne peut jamais être administrateur (SEC-03).
     allowed-issuers: ${ADMIN_ALLOWED_ISSUERS:test}
@@ -56,7 +58,16 @@ auth:
           SGG: ["SGG"]
           NUMEROTEUR: ["NUMEROTEUR"]
 
+admin:
+  login:
+    # Identifiants de démonstration réservés au profil dev, surchargeables par variables.
+    username: ${ADMIN_LOGIN_USERNAME:admin}
+    password: ${ADMIN_LOGIN_PASSWORD:Admin123!}
+    issuer-name: test
+    subject: admin
+
 app:
+  dev-mode: true
   cors:
     # Origines autorisees : console Vite (5173) et, par securite, 8081.
     allowed-origins: "http://localhost:5173,http://localhost:8081"

@@ -16,7 +16,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  * hors profil {@code dev} — aucune origine cross-origin n'est autorisée. Le profil {@code dev}
  * la renseigne avec l'origine de la console Vite ({@code http://localhost:5173}).
  * <p>
- * Seules les méthodes de l'API et les en-têtes {@code Authorization}/{@code Content-Type}
+ * Seules les méthodes de l'API et les en-têtes {@code Authorization}/{@code Content-Type}/{@code X-Simulated-Role}
  * sont autorisés : pas de cookie, pas de wildcard. L'authentification reste portée par le
  * jeton JWT de chaque requête.
  */
@@ -36,8 +36,9 @@ public class CorsConfig {
         }
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(origins);
-        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        cors.setAllowedMethods(List.of("GET", "POST", "PATCH", "OPTIONS"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Simulated-Role"));
+        cors.setExposedHeaders(List.of("X-Simulated-Role", "X-Content-SHA256"));
         cors.setMaxAge(3600L);
         source.registerCorsConfiguration("/api/**", cors);
         return source;

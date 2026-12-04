@@ -96,7 +96,8 @@ class AdminRequestTypeControllerTest {
     @Test
     void createType_shouldReturn201WithTheDraft() throws Exception {
         UUID id = UUID.randomUUID();
-        when(service.create(eq("CONGE_MATERNITE"), eq("Congé maternité"), eq("Congés")))
+        when(service.create(eq("CONGE_MATERNITE"), eq("Congé maternité"), eq("Congés"),
+                any(), any(), any()))
                 .thenReturn(new AdminRequestTypeView(
                         id, "CONGE_MATERNITE", "Congé maternité", "Congés", "DRAFT", null, null, null));
 
@@ -113,7 +114,7 @@ class AdminRequestTypeControllerTest {
 
     @Test
     void createTypeWithDuplicateKey_shouldReturn409() throws Exception {
-        when(service.create(anyString(), anyString(), any()))
+        when(service.create(anyString(), anyString(), any(), any(), any(), any()))
                 .thenThrow(new WorkflowConflictException("Un type de demande existe déjà pour la clé 'X'."));
 
         mockMvc.perform(post("/api/admin/request-types")
@@ -124,7 +125,7 @@ class AdminRequestTypeControllerTest {
 
     @Test
     void createTypeWithInvalidKey_shouldReturn400() throws Exception {
-        when(service.create(anyString(), anyString(), any()))
+        when(service.create(anyString(), anyString(), any(), any(), any(), any()))
                 .thenThrow(new WorkflowValidationException("Clé de type de demande invalide ('x')."));
 
         mockMvc.perform(post("/api/admin/request-types")

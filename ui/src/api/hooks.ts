@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiDownload, apiGet, apiPost, apiUpload } from './client'
+import { apiBlobUrl, apiDownload, apiGet, apiPatch, apiPost, apiPostYaml, apiUpload } from './client'
 import type {
   ActionOption,
   AdminRequestTypeDetailView,
@@ -10,6 +10,7 @@ import type {
   DefinitionView,
   DeployedWorkflowView,
   DevToken,
+  DocumentTemplateView,
   DraftView,
   FinalDocumentView,
   FormDataRequest,
@@ -26,6 +27,7 @@ import type {
   StartWorkflowRequest,
   SubmissionView,
   TransitionRequest,
+  UpdateRequestTypeRequest,
   WorkflowInstance,
 } from './types'
 
@@ -105,11 +107,14 @@ export function useStartWorkflow(definitionKey: string) {
  * ------------------------------------------------------------------------------------ */
 
 /** Catalogue des types de demande publies. */
-export function useRequestTypes(enabled = true) {
+export function useRequestTypes(appOrEnabled?: string | boolean, service?: string, maybeEnabled?: boolean) {
+  const app = typeof appOrEnabled === 'string' ? appOrEnabled : undefined
+  const serviceCode = service
+  const enabled = typeof appOrEnabled === 'boolean' ? appOrEnabled : (maybeEnabled ?? true)
   return useQuery({
-    queryKey: ['request-types'],
+    queryKey: ['request-types', app ?? '', serviceCode ?? ''],
     enabled,
-    queryFn: () => apiGet<RequestTypeView[]>('/api/request-types'),
+    queryFn: () => apiGet<RequestTypeView[]>(`/api/request-types${search({ app, service: serviceCode })}`),
   })
 }
 
@@ -273,6 +278,12 @@ export function useDownloadAttachment() {
   })
 }
 
+export function usePreviewAttachment() {
+  return useMutation({
+    mutationFn: (attachment: AttachmentView) => apiBlobUrl(`/api/requests/attachments/${attachment.id}`),
+  })
+}
+
 /**
  * Documents finaux d'un dossier (FRM-06) : la liste reste vide tant que le dossier n'est
  * pas clos ; le contenu suit les memes regles de visibilite que le dossier.
@@ -292,6 +303,12 @@ export function useDownloadFinalDocument(instanceId: string) {
         `/api/instances/${instanceId}/documents/${document.id}`,
         document.filename,
       ),
+  })
+}
+
+export function usePreviewFinalDocument(instanceId: string) {
+  return useMutation({
+    mutationFn: (document: FinalDocumentView) => apiBlobUrl(`/api/instances/${instanceId}/documents/${document.id}`),
   })
 }
 
@@ -330,17 +347,14 @@ export function useDeployedWorkflows(enabled = true) {
 }
 
 /**
- * Import d'un circuit YAML : le serveur cree une version de plus et renvoie sa cle.
+ * Import YAML brut d'un circuit : le serveur cree une version de plus et renvoie sa cle.
  * Les vues de definition et la liste des circuits deployes sont rafraichies.
  */
 export function useImportWorkflow() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (yaml: string) => {
-      const form = new FormData()
-      form.append('file', new Blob([yaml], { type: 'application/x-yaml' }), 'circuit.yaml')
-      return apiUpload<ImportedWorkflow>('/api/admin/workflows/import', form)
-    },
+    mutationFn: (yaml: string) =>
+      apiPostYaml<ImportedWorkflow>('/api/admin/workflows/import', yaml),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ['admin-workflows'] })
       void queryClient.invalidateQueries({ queryKey: ['definition', result.key] })
@@ -356,6 +370,35 @@ export function useCreateRequestType() {
       apiPost<AdminRequestTypeView>('/api/admin/request-types', input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-request-types'] })
+    },
+  })
+}
+
+/** Mise a jour des metadonnees et du perimetre par defaut d'un type de demande. */
+export function useUpdateRequestType() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      requestTypeId,
+      input,
+    }: {
+      requestTypeId: string
+      input: UpdateRequestTypeRequest
+    }) => apiPatch<AdminRequestTypeView>(`/api/admin/request-types/${requestTypeId}`, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-request-types'] })
+      void queryClient.invalidateQueries({ queryKey: ['admin-request-type'] })
+    },
+  })
+}
+
+/** Depot immuable d'un modele DOCX : renvoie les placeholders detectes. */
+export function useUploadDocumentTemplate() {
+  return useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return apiUpload<DocumentTemplateView>('/api/admin/document-templates', form)
     },
   })
 }

@@ -3,15 +3,20 @@ package sn.gouv.mfp.workflow.service.document;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,12 +24,14 @@ import sn.gouv.mfp.workflow.domain.definition.StepType;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowDefinition;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowStep;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowTransition;
+import sn.gouv.mfp.workflow.domain.document.DocumentTemplate;
 import sn.gouv.mfp.workflow.domain.document.GeneratedDocument;
 import sn.gouv.mfp.workflow.domain.request.FormSchema;
 import sn.gouv.mfp.workflow.domain.request.RequestType;
 import sn.gouv.mfp.workflow.domain.request.RequestTypeStatus;
 import sn.gouv.mfp.workflow.domain.request.RequestTypeVersion;
 import sn.gouv.mfp.workflow.exception.WorkflowNotFoundException;
+import sn.gouv.mfp.workflow.repository.DocumentTemplateRepository;
 import sn.gouv.mfp.workflow.repository.FormSchemaRepository;
 import sn.gouv.mfp.workflow.repository.GeneratedDocumentRepository;
 import sn.gouv.mfp.workflow.repository.RequestTypeRepository;
@@ -85,6 +92,9 @@ class FinalDocumentServiceTest {
     private FormSchemaRepository formSchemas;
 
     @Autowired
+    private DocumentTemplateRepository templates;
+
+    @Autowired
     private WorkflowDefinitionRepository definitions;
 
     @Autowired
@@ -126,11 +136,56 @@ class FinalDocumentServiceTest {
         assertThat(download.filename()).isEqualTo(document.getFilename());
         assertThat(download.sha256Hash()).isEqualTo(document.getSha256Hash());
 
+        assertThat(documentService.list(submitted.id(), author))
+                .extracting(DocumentView::number)
+                .containsExactly(document.getDocumentNumber());
+        assertThat(documentService.download(submitted.id(), document.getId(), author).filename())
+                .isEqualTo(document.getFilename());
+
         Viewer stranger = new Viewer("test:autre", Set.of(), false);
         assertThatThrownBy(() -> documentService.list(instanceId, stranger))
                 .isInstanceOf(WorkflowNotFoundException.class);
         assertThatThrownBy(() -> documentService.download(instanceId, document.getId(), stranger))
                 .isInstanceOf(WorkflowNotFoundException.class);
+    }
+
+    @Test
+    void documents_shouldResolveRequestSubmissionId() {
+        SubmissionView submitted = givenSubmission();
+        Viewer author = new Viewer(AUTHOR, Set.of(), false);
+        List<DocumentView> resolvedDocuments = documentService.list(submitted.id(), author);
+
+        assertThat(resolvedDocuments).isNotEmpty();
+        DocumentView document = resolvedDocuments.get(0);
+        assertThat(documentService.download(submitted.id(), document.id(), author).filename())
+                .isEqualTo(document.filename());
+    }
+
+    @Test
+    void completion_withADocxTemplate_shouldRenderTheConfiguredDocument() throws Exception {
+        DocumentTemplate template = givenDocxTemplate();
+        RequestTypeVersion version = givenPublishedVersion(
+                template,
+                "ACTE/{YYYY}/{DIRECTION}/{SEQ:4}",
+                Map.of("nom", "form:nom", "number", "system:number"));
+        SubmissionView submitted = submissionsService.submit(
+                version.getRequestType().getKey(),
+                map("nom", "Awa Diop", "motif", "Congé annuel"),
+                AUTHOR);
+
+        executionService.executeTransition(submitted.instanceId(), "VALIDER", AUTHOR, null, null);
+
+        GeneratedDocument document =
+                documents.findByInstanceId(submitted.instanceId()).orElseThrow();
+        assertThat(document.getDocumentNumber()).matches("ACTE/\\d{4}/DGFP/\\d{4,}");
+        assertThat(document.getFilename()).isEqualTo(
+                document.getDocumentNumber().replace('/', '-') + ".pdf");
+
+        byte[] pdf = read(storage.load(document.getStorageKey()));
+        try (PDDocument parsed = Loader.loadPDF(pdf)) {
+            String text = new PDFTextStripper().getText(parsed);
+            assertThat(text).contains("Awa Diop", document.getDocumentNumber());
+        }
     }
 
     private SubmissionView givenSubmission() {
@@ -142,6 +197,11 @@ class FinalDocumentServiceTest {
     }
 
     private RequestTypeVersion givenPublishedVersion() {
+        return givenPublishedVersion(null, null, null);
+    }
+
+    private RequestTypeVersion givenPublishedVersion(
+            DocumentTemplate template, String pattern, Map<String, Object> mapping) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
 
         RequestType type = new RequestType();
@@ -149,6 +209,10 @@ class FinalDocumentServiceTest {
         type.setLabel("Demande de document " + suffix);
         type.setCategory("ETAT_CIVIL");
         type.setStatus(RequestTypeStatus.PUBLISHED);
+        if (template != null) {
+            type.setDirection("DGFP");
+            type.setBureau("BUREAU_SOLDE");
+        }
         type = requestTypes.saveAndFlush(type);
 
         FormSchema schema = new FormSchema();
@@ -185,8 +249,53 @@ class FinalDocumentServiceTest {
         version.setFormSchema(schema);
         version.setDefinition(definition);
         version.setFieldMapping(Map.of());
+        version.setDocumentTemplate(template);
+        version.setDocumentNumberPattern(pattern);
+        version.setDocumentMapping(mapping);
         version.setPublishedAt(Instant.now());
         return versions.saveAndFlush(version);
+    }
+
+    private DocumentTemplate givenDocxTemplate() throws Exception {
+        byte[] content = docx("Nom : ${nom}", "Numéro : ${number}");
+        DocumentTemplate template = new DocumentTemplate();
+        template.setFilename("modele.docx");
+        template.setMimeType(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        template.setSizeBytes(content.length);
+        template.setSha256Hash("0".repeat(64));
+        template.setContent(content);
+        template.setPlaceholders(List.of("nom", "number"));
+        return templates.saveAndFlush(template);
+    }
+
+    private static byte[] docx(String... paragraphs) throws Exception {
+        String body = String.join("", List.of(paragraphs).stream()
+                .map(text -> "<w:p><w:r><w:t xml:space=\"preserve\">"
+                        + text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        + "</w:t></w:r></w:p>")
+                .toList());
+        String document = """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body>%s</w:body>
+                </w:document>
+                """.formatted(body);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry("[Content_Types].xml"));
+            zip.write("""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                    </Types>
+                    """.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("word/document.xml"));
+            zip.write(document.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return out.toByteArray();
     }
 
     private static byte[] read(InputStream content) throws Exception {

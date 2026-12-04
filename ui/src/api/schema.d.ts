@@ -240,6 +240,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/document-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Déposer un modèle DOCX de document final
+         * @description Le fichier est conservé immuablement et ses placeholders ${...} sont détectés pour être reliés aux champs du formulaire lors de la publication.
+         */
+        post: operations["uploadDocumentTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/request-types/{requestTypeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Détail d'un type de demande
+         * @description Version en vigueur, schéma de formulaire et liaison de champs : de quoi rouvrir l'éditeur sur un E-Service existant.
+         */
+        get: operations["type"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mettre à jour les métadonnées d'un type de demande
+         * @description Modifie le libellé, la catégorie ou la direction/bureau émetteurs. Les versions déjà publiées restent immuables ; la direction/bureau sert de périmètre par défaut aux nouvelles soumissions.
+         */
+        patch: operations["updateType"];
+        trace?: never;
+    };
     "/api/workflows/{definitionKey}": {
         parameters: {
             query?: never;
@@ -554,18 +598,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/request-types/{requestTypeId}": {
+    "/api/admin/document-templates/{templateId}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Détail d'un type de demande
-         * @description Version en vigueur, schéma de formulaire et liaison de champs : de quoi rouvrir l'éditeur sur un E-Service existant.
-         */
-        get: operations["type"];
+        /** Consulter un modèle DOCX déposé */
+        get: operations["documentTemplate"];
         put?: never;
         post?: never;
         delete?: never;
@@ -824,6 +865,26 @@ export interface components {
             fieldMapping?: {
                 [key: string]: unknown;
             };
+            /**
+             * Format: uuid
+             * @description Modèle DOCX du document final (facultatif).
+             */
+            documentTemplateId?: string;
+            /**
+             * @description Format du numéro officiel (facultatif, défaut ACT-{YYYY}-{DIRECTION}-{SEQ:4}).
+             * @example ACTE/{YYYY}/{DIRECTION}/{SEQ:4}
+             */
+            documentNumberPattern?: string;
+            /**
+             * @description Correspondance placeholders du modèle -> champs du formulaire ou valeurs système (facultative).
+             * @example {
+             *       "nom": "form:nom",
+             *       "numero": "system:number"
+             *     }
+             */
+            documentMapping?: {
+                [key: string]: unknown;
+            };
         };
         /** @description Schéma de formulaire d'un type de demande. */
         CreateFormSchemaRequest: {
@@ -861,6 +922,32 @@ export interface components {
             };
             /** Format: date-time */
             createdAt?: string;
+        };
+        DocumentTemplateView: {
+            /** Format: uuid */
+            id?: string;
+            filename?: string;
+            mimeType?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            sha256Hash?: string;
+            placeholders?: string[];
+            /** Format: date-time */
+            uploadedAt?: string;
+        };
+        /** @description Mise à jour des métadonnées d'un type de demande. */
+        UpdateRequestTypeRequest: {
+            /** @description Libellé présenté à l'usager. */
+            label?: string;
+            /** @description Catégorie de rattachement (facultative). */
+            category?: string;
+            /**
+             * @description Direction émettrice par défaut, alimente le périmètre du dossier.
+             * @example DGFP
+             */
+            direction?: string;
+            /** @description Bureau émetteur par défaut (facultatif). */
+            bureau?: string;
         };
         DefinitionView: {
             key?: string;
@@ -1036,6 +1123,8 @@ export interface components {
             key?: string;
             label?: string;
             category?: string;
+            direction?: string;
+            bureau?: string;
             status?: string;
             /** Format: int32 */
             version?: number;
@@ -1049,6 +1138,11 @@ export interface components {
                 [key: string]: unknown;
             };
             uiSchema?: {
+                [key: string]: unknown;
+            };
+            documentTemplate?: components["schemas"]["DocumentTemplateView"];
+            documentNumberPattern?: string;
+            documentMapping?: {
                 [key: string]: unknown;
             };
         };
@@ -1877,6 +1971,139 @@ export interface operations {
             };
         };
     };
+    uploadDocumentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: binary
+                     * @description Modèle Word .docx
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Modèle déposé. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentTemplateView"];
+                };
+            };
+            /** @description Fichier absent, trop volumineux ou DOCX invalide. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentTemplateView"];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentTemplateView"];
+                };
+            };
+            /** @description Administrateur nommé requis. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DocumentTemplateView"];
+                };
+            };
+        };
+    };
+    type: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du type de demande. */
+                requestTypeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Type et sa version en vigueur. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
+                };
+            };
+            /** @description Non authentifié. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
+                };
+            };
+            /** @description Administrateur nommé requis. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
+                };
+            };
+            /** @description Type inconnu. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
+                };
+            };
+        };
+    };
+    updateType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestTypeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequestTypeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AdminRequestTypeView"];
+                };
+            };
+        };
+    };
     getDefinition: {
         parameters: {
             query?: never;
@@ -2566,52 +2793,24 @@ export interface operations {
             };
         };
     };
-    type: {
+    documentTemplate: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Identifiant du type de demande. */
-                requestTypeId: string;
+                templateId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Type et sa version en vigueur. */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
-                };
-            };
-            /** @description Non authentifié. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
-                };
-            };
-            /** @description Administrateur nommé requis. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
-                };
-            };
-            /** @description Type inconnu. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["AdminRequestTypeDetailView"];
+                    "*/*": components["schemas"]["DocumentTemplateView"];
                 };
             };
         };

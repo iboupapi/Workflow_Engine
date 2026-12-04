@@ -1,0 +1,180 @@
+# ==============================================================================
+# PROJET DE LETTRE - Workflow enfant pour E-Services (CIBLE SPRINT 1)
+# Ce circuit est créé par l'effet CREER_ENFANT depuis le dossier parent
+# Les stations sont des étapes TASK rattachées à des services
+# La délivrance clôture le dossier parent (BF-25, BF-26)
+# ==============================================================================
+definition:
+  key: "PROJET_LETTRE"
+  name: "Circuit du projet de lettre"
+  version: 1
+
+settings:
+  resumeStrategyDefault: "FROM_START"
+
+entryPoints:
+  - role: "AGENT_BUREAU"
+    startStepKey: "STATION_1"
+
+variables:
+  - key: "stationType"
+    type: "string"
+    required: true
+  - key: "serviceEmetteur"
+    type: "string"
+
+steps:
+  # Stations du projet de lettre (BF-21)
+  - key: "STATION_1"
+    name: "Station 1"
+    type: "START"
+    requiredDataOnValidate:
+      - "stationType"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "STATION_2"
+    name: "Station 2"
+    type: "TASK"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "STATION_3"
+    name: "Station 3"
+    type: "TASK"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "STATION_4"
+    name: "Station 4"
+    type: "TASK"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "STATION_5"
+    name: "Station 5"
+    type: "TASK"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "STATION_FINALE"
+    name: "Station finale - Délivrance"
+    type: "END"
+
+# Configuration du document final pour la lettre (BF-25)
+document:
+  templateId: null  # À remplacer par l'UUID du modèle DOCX de lettre
+  numberPattern: "LETTRE-{YYYY}-{DIRECTION}-{SEQ:4}"
+  numberScope: "DGFP"
+  fieldMapping:
+    numero: "system:number"
+    date: "system:date"
+    destinataire: "form:destinataire"
+    objet: "form:objet"
+  stamp:
+    enabled: false  # À activer selon réponse encadrant (BF-33)
+    position: "bottom-right"
+    stepKey: "STATION_FINALE"
+  verification:
+    enabled: true
+    position: "bottom-left"
+
+transitions:
+  # Avancement normal entre stations (BF-22)
+  - source: "STATION_1"
+    action: "VALIDER"
+    target: "STATION_2"
+    ui:
+      label: "Transmettre à la station suivante"
+      tone: "success"
+
+  - source: "STATION_2"
+    action: "VALIDER"
+    target: "STATION_3"
+    ui:
+      label: "Transmettre à la station suivante"
+      tone: "success"
+
+  - source: "STATION_3"
+    action: "VALIDER"
+    target: "STATION_4"
+    ui:
+      label: "Transmettre à la station suivante"
+      tone: "success"
+
+  - source: "STATION_4"
+    action: "VALIDER"
+    target: "STATION_5"
+    ui:
+      label: "Transmettre à la station suivante"
+      tone: "success"
+
+  - source: "STATION_5"
+    action: "VALIDER"
+    target: "STATION_FINALE"
+    effects:
+      - ASSIGN_NUMBER      # Numérotation de la lettre
+      - GENERATE_DOCUMENT # Génération PDF de la lettre
+      - CLOTURE_PARENT     # Clôture le dossier parent (BF-25)
+    ui:
+      label: "Délivrer la lettre"
+      tone: "success"
+      confirm: "Confirmer la délivrance de la lettre ? Le dossier parent sera clôturé."
+
+  # Rejets vers station précédente ou initiateur (BF-23)
+  - source: "STATION_2"
+    action: "REJETER"
+    target: "STATION_1"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer à la station précédente"
+      tone: "warning"
+      comment:
+        required: true
+
+  - source: "STATION_3"
+    action: "REJETER"
+    target: "STATION_2"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer à la station précédente"
+      tone: "warning"
+      comment:
+        required: true
+
+  - source: "STATION_4"
+    action: "REJETER"
+    target: "STATION_3"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer à la station précédente"
+      tone: "warning"
+      comment:
+        required: true
+
+  - source: "STATION_5"
+    action: "REJETER"
+    target: "STATION_4"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Renvoyer à la station précédente"
+      tone: "warning"
+      comment:
+        required: true
+
+  # Rejet vers initiateur (BF-23)
+  - source: "STATION_1"
+    action: "REJETER"
+    target: "INITIATEUR"
+    effects:
+      - RECORD_REJECT
+    ui:
+      label: "Rejeter le projet"
+      tone: "danger"
+      confirm: "Confirmer le rejet du projet ?"
+      comment:
+        required: true

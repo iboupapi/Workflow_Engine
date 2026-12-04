@@ -6,9 +6,9 @@ import { InstanceDetail } from './InstanceDetail'
 import { Badge, ErrorNote, Panel } from './ui'
 
 const VIEWS: { id: InstanceView; label: string; hint: string }[] = [
-  { id: 'MINE', label: 'MINE', hint: 'Mes dossiers (initiateur ou imputé)' },
-  { id: 'INBOX', label: 'INBOX', hint: 'Boîte de réception de mes rôles' },
-  { id: 'ALL', label: 'ALL', hint: 'Vue complète — réservée aux administrateurs / auditeurs' },
+  { id: 'MINE', label: 'Mes dossiers', hint: 'Dossiers dont je suis l’initiateur ou l’agent imputé' },
+  { id: 'INBOX', label: 'À traiter', hint: 'Boîte de réception de mes rôles' },
+  { id: 'ALL', label: 'Tous', hint: 'Vue complète — réservée aux administrateurs / auditeurs' },
 ]
 
 /**
@@ -44,7 +44,7 @@ export function DossiersView({
   if (!authenticated) {
     return (
       <div className="rounded-lg border border-line bg-surface-muted p-6 text-sm text-ink-muted">
-        Choisissez un jeton de test ci-dessus pour consulter les dossiers.
+        Authentifiez-vous pour consulter les dossiers.
       </div>
     )
   }

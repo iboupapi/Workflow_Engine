@@ -45,6 +45,10 @@ public class GeneratedDocument {
     @Column(name = "document_number", nullable = false, length = 64)
     private String documentNumber;
 
+    /** Code unique de vérification publique pour authentifier un document via QR code (Sprint 8). */
+    @Column(name = "code_verification", length = 64, unique = true)
+    private String codeVerification;
+
     @Column(nullable = false, length = 255)
     private String filename;
 

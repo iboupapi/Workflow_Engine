@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.Getter;
@@ -71,4 +72,12 @@ public class WorkflowTransition {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "ui_config", columnDefinition = "jsonb")
     private Map<String, Object> uiConfig;
+
+    /**
+     * Liste ordonnée des effets déclarés sur la transition, persistée en JSONB.
+     */
+    @Type(JsonType.class)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "effects", columnDefinition = "jsonb")
+    private List<Map<String, Object>> effects;
 }

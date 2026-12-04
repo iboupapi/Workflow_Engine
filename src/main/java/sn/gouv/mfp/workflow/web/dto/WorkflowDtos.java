@@ -34,6 +34,10 @@ public final class WorkflowDtos {
             String actorId,
             @Schema(description = "Motif, obligatoire en cas de rejet.", nullable = true)
             String comment,
+            @Schema(description = "Code du motif de rejet sélectionné dans motifs_rejet "
+                    + "(facultatif, pour les actions de type REJET).", nullable = true,
+                    example = "PIECE_MANQUANTE")
+            String rejectionReasonCode,
             @Schema(description = "Variables fusionnées dans le dossier avant évaluation.",
                     nullable = true)
             Map<String, Object> variables) {
@@ -55,7 +59,9 @@ public final class WorkflowDtos {
                     nullable = true)
             String assigneeId,
             @Schema(description = "Horodatage UTC de création.") java.time.Instant createdAt,
-            @Schema(description = "Données métier du dossier (JSONB).") Map<String, Object> variables) {
+            @Schema(description = "Données métier du dossier (JSONB).") Map<String, Object> variables,
+            @Schema(description = "Numéro de dossier officiel (Sprint 7).", nullable = true)
+            String dossierNumber) {
 
         public static WorkflowInstanceResponse from(WorkflowInstance instance) {
             return new WorkflowInstanceResponse(
@@ -67,7 +73,8 @@ public final class WorkflowDtos {
                     instance.getInitiatorId(),
                     instance.getAssigneeId(),
                     instance.getCreatedAt(),
-                    instance.getVariables());
+                    instance.getVariables(),
+                    instance.getDossierNumber());
         }
     }
 }

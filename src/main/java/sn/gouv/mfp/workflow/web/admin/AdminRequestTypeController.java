@@ -11,20 +11,25 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.AdminRequestTypeDetailView;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.AdminRequestTypeView;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.DeployedWorkflowView;
+import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.DocumentTemplateView;
 import sn.gouv.mfp.workflow.service.admin.AdminRequestTypeService.FormSchemaView;
 import sn.gouv.mfp.workflow.web.dto.AdminDtos.CreateFormSchemaRequest;
 import sn.gouv.mfp.workflow.web.dto.AdminDtos.CreateRequestTypeRequest;
 import sn.gouv.mfp.workflow.web.dto.AdminDtos.PublishRequestTypeVersionRequest;
+import sn.gouv.mfp.workflow.web.dto.AdminDtos.UpdateRequestTypeRequest;
 
 /**
  * Administration des E-Services (REQ-01, REQ-02, FRM-01) : créer un type de demande,
@@ -77,6 +82,51 @@ public class AdminRequestTypeController {
     }
 
     @Operation(
+            summary = "Mettre à jour les métadonnées d'un type de demande",
+            description = "Modifie le libellé, la catégorie ou la direction/bureau émetteurs. "
+                    + "Les versions déjà publiées restent immuables ; la direction/bureau sert "
+                    + "de périmètre par défaut aux nouvelles soumissions.")
+    @PatchMapping("/request-types/{requestTypeId}")
+    public AdminRequestTypeView updateType(
+            @PathVariable UUID requestTypeId,
+            @RequestBody UpdateRequestTypeRequest request) {
+        return service.updateMetadata(
+                requestTypeId,
+                request.label(),
+                request.category(),
+                request.direction(),
+                request.bureau(),
+                request.processingDelayDays(),
+                request.assignedServiceId(),
+                request.notes());
+    }
+
+    @Operation(
+            summary = "Déposer un modèle DOCX de document final",
+            description = "Le fichier est conservé immuablement et ses placeholders ${...} sont "
+                    + "détectés pour être reliés aux champs du formulaire lors de la publication.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", description = "Modèle déposé."),
+        @ApiResponse(responseCode = "400", description = "Fichier absent, trop volumineux ou "
+                + "DOCX invalide."),
+        @ApiResponse(responseCode = "401", description = "Non authentifié."),
+        @ApiResponse(responseCode = "403", description = "Administrateur nommé requis.")
+    })
+    @PostMapping("/document-templates")
+    @ResponseStatus(HttpStatus.CREATED)
+    public DocumentTemplateView uploadDocumentTemplate(
+            @Parameter(description = "Modèle Word .docx")
+            @RequestParam("file") MultipartFile file) {
+        return service.uploadDocumentTemplate(file);
+    }
+
+    @Operation(summary = "Consulter un modèle DOCX déposé")
+    @GetMapping("/document-templates/{templateId}")
+    public DocumentTemplateView documentTemplate(@PathVariable UUID templateId) {
+        return service.documentTemplate(templateId);
+    }
+
+    @Operation(
             summary = "Créer un type de demande",
             description = "Crée le référentiel en brouillon : le type n'est proposé à l'usager "
                     + "qu'une fois une version publiée. Aucune validation en écriture SQL.")
@@ -91,7 +141,8 @@ public class AdminRequestTypeController {
     @PostMapping("/request-types")
     @ResponseStatus(HttpStatus.CREATED)
     public AdminRequestTypeView createType(@RequestBody CreateRequestTypeRequest request) {
-        return service.create(request.typeKey(), request.label(), request.category());
+        return service.create(request.typeKey(), request.label(), request.category(),
+                request.processingDelayDays(), request.assignedServiceId(), request.notes());
     }
 
     @Operation(
@@ -130,11 +181,23 @@ public class AdminRequestTypeController {
     @ResponseStatus(HttpStatus.CREATED)
     public AdminRequestTypeView publish(
             @RequestBody PublishRequestTypeVersionRequest request) {
+        if (request.documentTemplateId() == null
+                && request.documentNumberPattern() == null
+                && request.documentMapping() == null) {
+            return service.publish(
+                    request.requestTypeId(),
+                    request.formSchemaId(),
+                    request.workflowDefinitionKey(),
+                    request.fieldMapping());
+        }
         return service.publish(
                 request.requestTypeId(),
                 request.formSchemaId(),
                 request.workflowDefinitionKey(),
-                request.fieldMapping());
+                request.fieldMapping(),
+                request.documentTemplateId(),
+                request.documentNumberPattern(),
+                request.documentMapping());
     }
 
     @Operation(

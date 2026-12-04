@@ -171,7 +171,7 @@ export function DynamicRequestForm({
   if (!authenticated) {
     return (
       <div className="rounded-lg border border-line bg-surface-muted p-6 text-sm text-ink-muted">
-        Choisissez un jeton pour remplir une demande.
+        Authentifiez-vous pour remplir une demande.
       </div>
     )
   }

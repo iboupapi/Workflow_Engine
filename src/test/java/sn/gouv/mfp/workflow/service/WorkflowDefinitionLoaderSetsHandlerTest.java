@@ -18,6 +18,10 @@ import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.DefinitionConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.StepConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.TransitionConfigDTO;
+import sn.gouv.mfp.workflow.service.effect.AssignNumberEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.GenerateDocumentEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.SetHandlerEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.WorkflowEffectRegistry;
 
 /**
  * Règles d'import du marqueur de traitement {@code setsHandler} (porté par la transition,
@@ -32,6 +36,11 @@ class WorkflowDefinitionLoaderSetsHandlerTest {
             mock(WorkflowStepRepository.class),
             mock(WorkflowTransitionRepository.class),
             mock(WorkflowImportAuditRepository.class),
+            new WorkflowEffectRegistry(List.of(
+                    new SetHandlerEffectExecutor(),
+                    new AssignNumberEffectExecutor(null, null),
+                    new GenerateDocumentEffectExecutor(null)
+            )),
             new ObjectMapper(),
             mock(PlatformTransactionManager.class));
 
@@ -84,7 +93,7 @@ class WorkflowDefinitionLoaderSetsHandlerTest {
 
     private WorkflowConfigDTO config(List<StepConfigDTO> steps, List<TransitionConfigDTO> transitions) {
         return new WorkflowConfigDTO(
-                new DefinitionConfigDTO("T", "T", 1), null, null, List.of(), steps, transitions);
+                new DefinitionConfigDTO("T", "T", 1), null, null, List.of(), null, steps, transitions);
     }
 
     private StepConfigDTO step(String key, String type) {

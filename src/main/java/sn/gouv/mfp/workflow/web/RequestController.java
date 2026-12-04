@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -70,14 +71,49 @@ public class RequestController {
 
     @Operation(
             summary = "Lister les types de demande proposés",
-            description = "Référentiel publié, trié par libellé : ce que l'usager peut demander.")
+            description = "Référentiel publié, trié par libellé : ce que l'usager peut demander (filtrage optionnel par app ou service).")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Catalogue publié."),
         @ApiResponse(responseCode = "401", description = "Non authentifié.")
     })
     @GetMapping("/request-types")
-    public List<TypeView> types() {
-        return submissions.publishedTypes();
+    public List<TypeView> types(
+            @RequestParam(required = false) String app,
+            @RequestParam(required = false) String service,
+            Authentication authentication) {
+        String effectiveApp = app;
+        String effectiveService = service;
+
+        if ((effectiveApp == null || effectiveApp.isBlank()) && (effectiveService == null || effectiveService.isBlank())) {
+            if (authentication instanceof JwtAuthenticationToken jwtToken) {
+                var jwt = jwtToken.getToken();
+                effectiveApp = firstNonBlank(
+                        jwt.getClaimAsString("app"),
+                        jwt.getClaimAsString("application"),
+                        jwt.getClaimAsString("ownerApp")
+                );
+                effectiveService = firstNonBlank(
+                        jwt.getClaimAsString("service"),
+                        jwt.getClaimAsString("serviceCode"),
+                        jwt.getClaimAsString("assignedServiceId"),
+                        jwt.getClaimAsString("direction")
+                );
+            }
+        }
+        if ((effectiveApp == null || effectiveApp.isBlank()) && (effectiveService == null || effectiveService.isBlank())) {
+            return submissions.publishedTypes();
+        }
+        return submissions.publishedTypes(effectiveApp, effectiveService);
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v.trim();
+            }
+        }
+        return null;
     }
 
     @Operation(

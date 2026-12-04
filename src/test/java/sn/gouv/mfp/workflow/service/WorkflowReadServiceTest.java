@@ -20,8 +20,18 @@ import sn.gouv.mfp.workflow.domain.definition.WorkflowStep;
 import sn.gouv.mfp.workflow.domain.definition.WorkflowTransition;
 import sn.gouv.mfp.workflow.domain.execution.InstanceStatus;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowInstance;
+import sn.gouv.mfp.workflow.domain.request.FormSchema;
+import sn.gouv.mfp.workflow.domain.request.RequestSubmission;
+import sn.gouv.mfp.workflow.domain.request.RequestSubmissionStatus;
+import sn.gouv.mfp.workflow.domain.request.RequestType;
+import sn.gouv.mfp.workflow.domain.request.RequestTypeStatus;
+import sn.gouv.mfp.workflow.domain.request.RequestTypeVersion;
 import sn.gouv.mfp.workflow.exception.WorkflowForbiddenException;
 import sn.gouv.mfp.workflow.exception.WorkflowInstanceNotFoundException;
+import sn.gouv.mfp.workflow.repository.FormSchemaRepository;
+import sn.gouv.mfp.workflow.repository.RequestSubmissionRepository;
+import sn.gouv.mfp.workflow.repository.RequestTypeRepository;
+import sn.gouv.mfp.workflow.repository.RequestTypeVersionRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowDefinitionRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowInstanceRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowStepRepository;
@@ -57,6 +67,18 @@ class WorkflowReadServiceTest {
     @Autowired
     private WorkflowInstanceRepository instances;
 
+    @Autowired
+    private RequestSubmissionRepository requestSubmissions;
+
+    @Autowired
+    private RequestTypeRepository requestTypes;
+
+    @Autowired
+    private RequestTypeVersionRepository requestTypeVersions;
+
+    @Autowired
+    private FormSchemaRepository formSchemas;
+
     private static final Viewer ALICE = new Viewer("alice", Set.of("R1"), false);
     private static final Viewer BOB = new Viewer("bob", Set.of("R1"), false);
     private static final Viewer DAVE = new Viewer("dave", Set.of("R2"), false);
@@ -81,6 +103,47 @@ class WorkflowReadServiceTest {
                 .hasSize(1)
                 .first()
                 .satisfies(h -> assertThat(h.actorId()).isEqualTo("alice"));
+    }
+
+    @Test
+    void requestSubmissionId_shouldResolveToCanonicalInstanceForReadEndpoints() {
+        UUID instanceId = givenInstanceAt("S1", "alice");
+        WorkflowInstance instance = instances.findById(instanceId).orElseThrow();
+
+        RequestType requestType = new RequestType();
+        requestType.setKey("READ_" + unique());
+        requestType.setLabel("Type de test");
+        requestType.setStatus(RequestTypeStatus.PUBLISHED);
+        requestType = requestTypes.saveAndFlush(requestType);
+
+        FormSchema schema = new FormSchema();
+        schema.setJsonSchema(Map.of("type", "object"));
+        schema = formSchemas.saveAndFlush(schema);
+
+        RequestTypeVersion version = new RequestTypeVersion();
+        version.setRequestType(requestType);
+        version.setVersion(1);
+        version.setFormSchema(schema);
+        version.setDefinition(instance.getDefinition());
+        version.setPublishedAt(Instant.now());
+        version = requestTypeVersions.saveAndFlush(version);
+
+        RequestSubmission submission = new RequestSubmission();
+        submission.setRequestTypeVersion(version);
+        submission.setInstance(instance);
+        submission.setSubmittedBy("alice");
+        submission.setSubmittedAt(Instant.now());
+        submission.setStatus(RequestSubmissionStatus.SUBMITTED);
+        UUID requestId = requestSubmissions.saveAndFlush(submission).getId();
+
+        assertThat(readService.visibleOrThrow(requestId, ALICE).getId()).isEqualTo(instanceId);
+        assertThat(readService.possibleActions(requestId, ALICE))
+                .extracting(WorkflowReadService.ActionOption::action)
+                .containsExactly("GO");
+        assertThat(readService.history(requestId, ALICE))
+                .hasSize(1)
+                .first()
+                .satisfies(entry -> assertThat(entry.actorId()).isEqualTo("alice"));
     }
 
     @Test

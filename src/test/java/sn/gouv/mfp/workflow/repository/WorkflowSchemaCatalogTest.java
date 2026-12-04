@@ -33,7 +33,7 @@ class WorkflowSchemaCatalogTest {
     void immutabilityTriggers_shouldCoverProtectedTables() {
         Number count = jdbc.queryForObject(
                 "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_immutable'", Number.class);
-        assertThat(count.longValue()).isEqualTo(6);
+        assertThat(count.longValue()).isEqualTo(7);
     }
 
     @Test
@@ -50,6 +50,8 @@ class WorkflowSchemaCatalogTest {
                 "idx_transition_source",
                 "idx_audit_key_time",
                 "idx_workflow_instance_status_rejected",
-                "idx_workflow_instance_scopes");
+                "idx_workflow_instance_scopes",
+                "idx_workflow_instance_parent",
+                "idx_workflow_instance_dossier_number");
     }
 }

@@ -28,6 +28,10 @@ import sn.gouv.mfp.workflow.repository.WorkflowHistoryRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowInstanceRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowStepRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowTransitionRepository;
+import sn.gouv.mfp.workflow.service.effect.AssignNumberEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.GenerateDocumentEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.SetHandlerEffectExecutor;
+import sn.gouv.mfp.workflow.service.effect.WorkflowEffectRegistry;
 
 /**
  * Point 2 (relecture P1c) : le contrôle du rôle d'étape à la transition est exécuté
@@ -52,6 +56,11 @@ class WorkflowExecutionTransitionRoleTest {
             definitions, steps, transitions, instances, histories, conditionEvaluator,
             new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
             new StepScopeResolver(conditionEvaluator),
+            new WorkflowEffectRegistry(List.of(
+                    new SetHandlerEffectExecutor(),
+                    new AssignNumberEffectExecutor(null, null),
+                    new GenerateDocumentEffectExecutor(null)
+            )),
             event -> { });
 
     @Test

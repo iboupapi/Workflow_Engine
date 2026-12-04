@@ -141,7 +141,7 @@ class WorkflowControllerTest {
                         
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new TransitionRequest(
-                                "VALIDER", "agent-002", null, Map.of("numeroOfficiel", "2026-1")))))
+                                "VALIDER", "agent-002", null, null, Map.of("numeroOfficiel", "2026-1")))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStepKey").value("DGFP"))
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
@@ -157,7 +157,7 @@ class WorkflowControllerTest {
                         
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new TransitionRequest("VALIDER", "agent-003", null, null))))
+                                new TransitionRequest("VALIDER", "agent-003", null, null, null))))
                 .andExpect(status().isConflict());
     }
 
@@ -171,7 +171,7 @@ class WorkflowControllerTest {
                         
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new TransitionRequest("ARCHIVER", "agent-002", null, null))))
+                                new TransitionRequest("ARCHIVER", "agent-002", null, null, null))))
                 .andExpect(status().isBadRequest());
     }
 
@@ -202,7 +202,7 @@ class WorkflowControllerTest {
                         
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new TransitionRequest("VALIDER", "agent-002", null, null))))
+                                new TransitionRequest("VALIDER", "agent-002", null, null, null))))
                 .andExpect(status().isBadRequest());
     }
 

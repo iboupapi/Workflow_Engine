@@ -75,7 +75,7 @@ class WorkflowHistoryImmutabilityTest {
     void immutabilityTrigger_shouldExistOnProtectedTables() {
         Number count = jdbc.queryForObject(
                 "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_immutable'", Number.class);
-        assertThat(count.longValue()).isEqualTo(6);
+        assertThat(count.longValue()).isEqualTo(7);
         String body = jdbc.queryForObject(
                 "SELECT pg_get_functiondef('forbid_protected_mutation()'::regprocedure)",
                 String.class);

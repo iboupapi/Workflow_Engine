@@ -3,10 +3,13 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   Plus,
   Save,
   Trash2,
   X,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useDefinition, useImportWorkflow } from '../../../api/hooks'
@@ -22,6 +25,9 @@ import {
   uniqueStepKey,
   validateWorkflow,
   variableKeyFromExpression,
+  INSTITUTIONAL_ROLES,
+  INSTITUTIONAL_ROLE_LABELS,
+  isValidVariableKeyFormat,
   type ScopeMode,
   type StepScope,
   type TransitionComment,
@@ -31,6 +37,8 @@ import {
   type WorkflowStepType,
   type WorkflowTransitionModel,
   type WorkflowVariableModel,
+  WORKFLOW_EFFECTS,
+  type WorkflowEffect,
 } from './workflowCompiler'
 
 const SMALL_INPUT =
@@ -40,24 +48,6 @@ const BUTTON =
 const GREEN_BUTTON =
   'flex items-center gap-1.5 rounded-md bg-mfp-green px-4 py-2 text-sm font-medium text-white hover:bg-mfp-green/90 disabled:opacity-50'
 
-const DEV_ROLES = [
-  'AGENT_BUREAU',
-  'AGENT_TRAITEMENT',
-  'CHEF_BUREAU',
-  'CHEF_DIVISION',
-  'CITOYEN',
-  'DGFP',
-  'DLEC',
-  'DPB',
-  'DPR',
-  'DS',
-  'MINISTRE',
-  'NUMEROTEUR',
-  'SG',
-  'SGG',
-  'SG_CABINET',
-  'S_VISA',
-]
 
 const VIRTUAL_TARGET_LABELS: Record<string, string> = {
   INITIATEUR: "Retour à l'initiateur",
@@ -97,10 +87,10 @@ const STEP_PRESETS: StepPreset[] = [
   },
   {
     label: 'Validation',
-    description: 'TASK — validation du chef de division',
+    description: 'TASK — validation du directeur',
     type: 'TASK',
     baseKey: 'VALIDATION',
-    owners: ['CHEF_DIVISION'],
+    owners: ['DIRECTEUR'],
   },
   {
     label: 'Signature',
@@ -108,6 +98,13 @@ const STEP_PRESETS: StepPreset[] = [
     type: 'TASK',
     baseKey: 'SIGNATURE',
     owners: ['DGFP'],
+  },
+  {
+    label: 'Numérotation',
+    description: 'TASK — numérotation et visa',
+    type: 'TASK',
+    baseKey: 'NUMEROTATION',
+    owners: ['NUMEROTEUR'],
   },
   {
     label: 'Clôture',
@@ -143,12 +140,18 @@ function Field({
   )
 }
 
-function splitComma(value: string): string[] {
-  return value.split(',').map((item) => item.trim())
-}
 
 function splitLines(value: string): string[] {
   return value.split('\n').map((item) => item.trim())
+}
+
+function effectType(effect: WorkflowEffect): string {
+  return typeof effect === 'string' ? effect : effect.type
+}
+
+function effectParams(effect: WorkflowEffect): Record<string, unknown> {
+  if (typeof effect === 'string') return {}
+  return effect.params ?? Object.fromEntries(Object.entries(effect).filter(([key]) => key !== 'type'))
 }
 
 /** Chargement de la definition puis edition : le composant enfant ne voit qu'un modele. */
@@ -301,6 +304,7 @@ function WorkflowBuilderEditor({
             target: key,
             condition: '',
             setsHandler: false,
+            effects: [],
             ui: {},
           },
         ]
@@ -338,6 +342,7 @@ function WorkflowBuilderEditor({
           target,
           condition: '',
           setsHandler: false,
+          effects: [],
           ui: {},
         },
       ],
@@ -345,21 +350,101 @@ function WorkflowBuilderEditor({
     setSelection({ kind: 'transition', source, action })
   }
 
+  function addRejectTransition(source: string, targetChoice: string): void {
+    let action = targetChoice === 'CLOTURE' ? 'REJET_DEFINITIF' : 'REJETER'
+    let suffix = 2
+    while (model.transitions.some((item) => item.source === source && item.action === action)) {
+      action = `REJET_${suffix}`
+      suffix += 1
+    }
+
+    let target = targetChoice
+    if (!model.steps.some((step) => step.key === targetChoice)) {
+      if (targetChoice === 'DEPOT_USAGER') {
+        target = model.steps.find((step) => step.type === 'START')?.key ?? 'DEPOT_USAGER'
+      } else if (targetChoice === 'CLOTURE') {
+        target = model.steps.find((step) => step.type === 'END')?.key ?? 'CLOTURE'
+      }
+    }
+
+    apply({
+      ...model,
+      steps: model.steps.map((step) => step.key === source
+        ? { ...step, requiredData: [...new Set([...step.requiredData, 'motif_rejet'])] }
+        : step),
+      variables: model.variables.some((variable) => variable.key === 'motif_rejet')
+        ? model.variables
+        : [...model.variables, { key: 'motif_rejet', type: 'string', required: false }],
+      transitions: [
+        ...model.transitions,
+        {
+          source,
+          action,
+          target,
+          condition: '',
+          setsHandler: false,
+          effects: ['RECORD_REJECT'],
+          ui: {
+            label: 'Rejeter',
+            tone: 'danger',
+            confirm: 'Confirmer le rejet du dossier ?',
+            comment: {
+              required: true,
+              choices: [
+                'Dossier incomplet ou pièces illisibles',
+                'Pièce justificative non conforme',
+                'Critères réglementaires non satisfaits',
+              ],
+            },
+          },
+        },
+      ],
+    })
+    setSelection({ kind: 'transition', source, action })
+  }
+
   function renameAction(source: string, action: string, nextAction: string): void {
+    const isImputer = nextAction.trim().toUpperCase() === 'IMPUTER'
+    const isReject =
+      nextAction.trim().toUpperCase() === 'REJET' ||
+      nextAction.trim().toUpperCase().startsWith('REJET_')
     const group = model.transitions.filter(
       (transition) => transition.source === source && transition.action === action,
     )
-    const nextUi: TransitionUi =
-      nextAction.trim().toUpperCase() === 'IMPUTER'
-        ? (group[0]?.ui ?? {})
-        : { ...(group[0]?.ui ?? {}), imputation: undefined }
+    const baseUi = group[0]?.ui ?? {}
+    const nextUi: TransitionUi = {
+      ...baseUi,
+      ...(isImputer ? {} : { imputation: undefined }),
+      ...(isReject
+        ? {
+            tone: baseUi.tone ?? 'danger',
+            label: baseUi.label ?? 'Rejeter',
+            confirm: baseUi.confirm ?? 'Confirmer le rejet du dossier ?',
+            comment: {
+              required: true,
+              choices: baseUi.comment?.choices?.length
+                ? baseUi.comment.choices
+                : [
+                    'Dossier incomplet ou pièces illisibles',
+                    'Pièce justificative non conforme',
+                    'Critères réglementaires non satisfaits',
+                  ],
+            },
+          }
+        : {}),
+    }
     apply({
       ...model,
-      transitions: model.transitions.map((transition) =>
-        transition.source === source && transition.action === action
-          ? { ...transition, action: nextAction, ui: nextUi }
-          : transition,
-      ),
+      transitions: model.transitions.map((transition) => {
+        if (transition.source === source && transition.action === action) {
+          const effects =
+            isReject && !transition.effects.some((e) => effectType(e) === 'RECORD_REJECT')
+              ? [...transition.effects, 'RECORD_REJECT']
+              : transition.effects
+          return { ...transition, action: nextAction, ui: nextUi, effects }
+        }
+        return transition
+      }),
     })
     setSelection({ kind: 'transition', source, action: nextAction })
   }
@@ -392,6 +477,7 @@ function WorkflowBuilderEditor({
           target,
           condition: '',
           setsHandler: false,
+          effects: [],
           ui: group[0]?.ui ?? {},
         },
       ],
@@ -405,6 +491,84 @@ function WorkflowBuilderEditor({
         position === index ? { ...transition, ...patch } : transition,
       ),
     })
+  }
+
+  function toggleReject(source: string, action: string, enabled: boolean): void {
+    const nextTransitions = model.transitions.map((transition) => {
+      if (transition.source !== source || transition.action !== action) return transition
+      const effects = enabled
+        ? transition.effects.some((effect) => effectType(effect) === 'RECORD_REJECT')
+          ? transition.effects
+          : [...transition.effects, 'RECORD_REJECT' as const]
+        : transition.effects.filter((effect) => effectType(effect) !== 'RECORD_REJECT')
+      return {
+        ...transition,
+        effects,
+        ui: enabled
+          ? {
+              ...transition.ui,
+              label: transition.ui.label ?? 'Rejeter',
+              tone: 'danger' as const,
+              confirm: transition.ui.confirm ?? 'Confirmer le rejet du dossier ?',
+              comment: { ...transition.ui.comment, required: true, choices: transition.ui.comment?.choices ?? [] },
+            }
+          : {
+              ...transition.ui,
+              tone: transition.ui.tone === 'danger' ? undefined : transition.ui.tone,
+              comment: { ...transition.ui.comment, required: false, choices: transition.ui.comment?.choices ?? [] },
+            },
+      }
+    })
+    const hasOtherReject = nextTransitions.some(
+      (transition) => transition.source === source && transition.action !== action
+        && transition.effects.some((effect) => effectType(effect) === 'RECORD_REJECT'),
+    )
+    const steps = model.steps.map((step) => {
+      if (step.key !== source) return step
+      const requiredData = enabled
+        ? [...new Set([...step.requiredData, 'motif_rejet'])]
+        : hasOtherReject ? step.requiredData : step.requiredData.filter((key) => key !== 'motif_rejet')
+      return { ...step, requiredData }
+    })
+    const variables = enabled && !model.variables.some((variable) => variable.key === 'motif_rejet')
+      ? [...model.variables, { key: 'motif_rejet', type: 'string' as const, required: false }]
+      : model.variables
+    apply({ ...model, steps, transitions: nextTransitions, variables })
+  }
+
+  function chooseRejectTarget(source: string, action: string, index: number, shortcut: 'DEPOT_USAGER' | 'CLOTURE'): void {
+    const target = shortcut === 'DEPOT_USAGER'
+      ? model.steps.find((step) => step.key === shortcut)?.key ?? model.steps.find((step) => step.type === 'START')?.key ?? shortcut
+      : model.steps.find((step) => step.key === shortcut)?.key ?? model.steps.find((step) => step.type === 'END')?.key ?? shortcut
+    let nextAction = shortcut === 'CLOTURE' ? 'REJET_DEFINITIF' : 'REJETER'
+    let suffix = 2
+    while (model.transitions.some((item) => item.source === source && item.action === nextAction && item.action !== action)) {
+      nextAction = `${shortcut === 'CLOTURE' ? 'REJET_DEFINITIF' : 'REJETER'}_${suffix++}`
+    }
+    const firstUi = model.transitions.find((item) => item.source === source && item.action === action)?.ui ?? {}
+    const ui: TransitionUi = {
+      ...firstUi,
+      label: firstUi.label ?? 'Rejeter',
+      tone: 'danger',
+      confirm: firstUi.confirm ?? 'Confirmer le rejet du dossier ?',
+      comment: { ...firstUi.comment, required: true, choices: firstUi.comment?.choices ?? [] },
+    }
+    apply({
+      ...model,
+      steps: model.steps.map((step) => step.key === source ? { ...step, requiredData: [...new Set([...step.requiredData, 'motif_rejet'])] } : step),
+      variables: model.variables.some((variable) => variable.key === 'motif_rejet') ? model.variables : [...model.variables, { key: 'motif_rejet', type: 'string', required: false }],
+      transitions: model.transitions.map((transition, position) => {
+        if (transition.source !== source || transition.action !== action) return transition
+        return {
+          ...transition,
+          action: nextAction,
+          target: position === index ? target : transition.target,
+          effects: transition.effects.some((effect) => effectType(effect) === 'RECORD_REJECT') ? transition.effects : [...transition.effects, 'RECORD_REJECT'],
+          ui,
+        }
+      }),
+    })
+    setSelection({ kind: 'transition', source, action: nextAction })
   }
 
   function deleteRoute(index: number, source: string, action: string): void {
@@ -436,6 +600,17 @@ function WorkflowBuilderEditor({
     } catch {
       setCopied(false)
     }
+  }
+
+  function exportYaml(): void {
+    const url = URL.createObjectURL(new Blob([yaml], { type: 'application/x-yaml;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${model.key.trim() || 'workflow'}.yaml`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
   }
 
   async function importCircuit(): Promise<void> {
@@ -476,8 +651,8 @@ function WorkflowBuilderEditor({
     : 'Première version du circuit'
 
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
+    <div className="workflow-studio grid gap-3">
+      <div className="workflow-toolbar flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
         <div className="flex flex-wrap items-end gap-2">
           <button type="button" onClick={onClose} className={BUTTON}>
             <ArrowLeft className="h-4 w-4" /> Retour
@@ -508,6 +683,9 @@ function WorkflowBuilderEditor({
           <span className="pb-1.5 text-[11px] text-ink-muted">{versionNote}</span>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={exportYaml} className={BUTTON}>
+            <Download className="h-4 w-4" /> Exporter YAML
+          </button>
           <button
             type="button"
             onClick={() => setShowYaml((value) => !value)}
@@ -597,7 +775,7 @@ function WorkflowBuilderEditor({
       )}
 
       {showYaml ? (
-        <div className="grid gap-2">
+        <div className="workflow-yaml grid gap-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-ink-muted">
               YAML généré depuis le modèle. Lecture seule : modifiez le circuit en vue
@@ -613,8 +791,8 @@ function WorkflowBuilderEditor({
           </pre>
         </div>
       ) : (
-        <div className="grid gap-3 xl:grid-cols-[190px_minmax(0,1fr)_350px]">
-          <aside className="grid content-start gap-2">
+        <div className="workflow-editor-grid grid gap-3 xl:grid-cols-[190px_minmax(0,1fr)_350px]">
+          <aside className="workflow-palette grid content-start gap-2">
             <p className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
               Ajouter une étape
             </p>
@@ -638,12 +816,13 @@ function WorkflowBuilderEditor({
             </p>
           </aside>
 
-          <WorkflowCanvas model={model} selection={selection} onSelect={setSelection} />
+          <div className="workflow-canvas-scroll"><WorkflowCanvas model={model} selection={selection} onSelect={setSelection} /></div>
 
-          <aside className="grid min-w-0 content-start gap-3">
+          <aside className="workflow-inspector grid min-w-0 content-start gap-3">
             {selectedStep && (
               <StepInspector
                 step={selectedStep}
+                steps={model.steps}
                 variables={model.variables}
                 outgoing={model.transitions.filter(
                   (transition) => transition.source === selectedStep.key,
@@ -652,6 +831,7 @@ function WorkflowBuilderEditor({
                 onPatch={(patch) => updateStep(selectedStep.key, patch)}
                 onDelete={() => deleteStep(selectedStep.key)}
                 onAddAction={() => addTransition(selectedStep.key)}
+                onAddReject={(target) => addRejectTransition(selectedStep.key, target)}
                 onSelectAction={(action) =>
                   setSelection({ kind: 'transition', source: selectedStep.key, action })
                 }
@@ -673,6 +853,8 @@ function WorkflowBuilderEditor({
                 onAddRoute={() => addRoute(selection.source, selection.action)}
                 onDeleteGroup={() => deleteGroup(selection.source, selection.action)}
                 onSelectStep={(key) => setSelection({ kind: 'step', key })}
+                onToggleReject={(enabled) => toggleReject(selection.source, selection.action, enabled)}
+                onChooseRejectTarget={(index, shortcut) => chooseRejectTarget(selection.source, selection.action, index, shortcut)}
               />
             )}
 
@@ -686,26 +868,286 @@ function WorkflowBuilderEditor({
   )
 }
 
+function RoleMultiSelect({
+  selected,
+  onChange,
+}: {
+  selected: string[]
+  onChange: (owners: string[]) => void
+}) {
+  const institutionalSet = new Set<string>(INSTITUTIONAL_ROLES)
+  const nonStandardRoles = selected.filter((role) => !institutionalSet.has(role))
+
+  function toggleRole(role: string): void {
+    if (selected.includes(role)) {
+      onChange(selected.filter((item) => item !== role))
+    } else {
+      onChange([...selected, role])
+    }
+  }
+
+  return (
+    <div className="grid gap-2">
+      <select
+        value=""
+        onChange={(event) => {
+          const role = event.target.value
+          if (role && !selected.includes(role)) {
+            onChange([...selected, role])
+          }
+        }}
+        className={SMALL_INPUT}
+        aria-label="Sélectionner un rôle institutionnel"
+      >
+        <option value="">— Sélectionner un rôle dans la liste —</option>
+        {INSTITUTIONAL_ROLES.map((role) => (
+          <option key={role} value={role} disabled={selected.includes(role)}>
+            {role} — {INSTITUTIONAL_ROLE_LABELS[role] ?? role} {selected.includes(role) ? '✓' : ''}
+          </option>
+        ))}
+      </select>
+
+      <div className="grid grid-cols-2 gap-1.5 rounded border border-line bg-surface p-2">
+        {INSTITUTIONAL_ROLES.map((role) => {
+          const isChecked = selected.includes(role)
+          return (
+            <label
+              key={role}
+              className={`flex items-start gap-2 rounded border p-1.5 text-xs cursor-pointer select-none transition-colors ${
+                isChecked
+                  ? 'border-mfp-green bg-mfp-green/10 text-mfp-green font-medium'
+                  : 'border-transparent text-ink hover:bg-surface-muted'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={isChecked}
+                onChange={() => toggleRole(role)}
+                className="mt-0.5 rounded border-line-strong text-mfp-green focus:ring-mfp-green"
+              />
+              <span className="grid leading-tight min-w-0">
+                <span className="font-mono text-[11px] truncate">{role}</span>
+                <span className="text-[9px] text-ink-muted truncate">
+                  {INSTITUTIONAL_ROLE_LABELS[role] ?? role}
+                </span>
+              </span>
+            </label>
+          )
+        })}
+      </div>
+
+      {nonStandardRoles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded border border-amber-300/40 bg-amber-500/5 p-1.5">
+          <span className="text-[10px] text-amber-700">Rôles importés hors standard :</span>
+          {nonStandardRoles.map((role) => (
+            <span
+              key={role}
+              className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-mono text-amber-700 border border-amber-300/30"
+            >
+              {role}
+              <button
+                type="button"
+                onClick={() => onChange(selected.filter((item) => item !== role))}
+                className="hover:text-red-600"
+                title={`Retirer ${role}`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {selected.length === 0 && (
+        <p className="text-[11px] text-amber-600 font-medium">
+          ⚠️ Aucun rôle sélectionné : cette étape sera invisible pour les agents et usagers.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function RequiredDataEditor({
+  value,
+  variables,
+  onChange,
+}: {
+  value: string[]
+  variables: WorkflowVariableModel[]
+  onChange: (data: string[]) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null)
+
+  const declaredVarsNotSelected = variables.filter(
+    (v) => v.key.trim() && !value.includes(v.key.trim()),
+  )
+
+  function handleAdd(keyToAdd: string): void {
+    const trimmed = keyToAdd.trim()
+    if (!trimmed) return
+    if (value.includes(trimmed)) {
+      setFeedback({ type: 'error', message: `"${trimmed}" est déjà requise.` })
+      return
+    }
+    if (!isValidVariableKeyFormat(trimmed)) {
+      setFeedback({
+        type: 'error',
+        message: 'Format invalide : utilisez camelCase (ex: dateAvis) ou snake_case (ex: date_avis).',
+      })
+      return
+    }
+    onChange([...value, trimmed])
+    setDraft('')
+    setFeedback(null)
+  }
+
+  function handleDraftChange(text: string): void {
+    setDraft(text)
+    const trimmed = text.trim()
+    if (!trimmed) {
+      setFeedback(null)
+      return
+    }
+    if (value.includes(trimmed)) {
+      setFeedback({ type: 'error', message: 'Cette variable est déjà requise.' })
+    } else if (!isValidVariableKeyFormat(trimmed)) {
+      setFeedback({
+        type: 'error',
+        message: 'Format invalide : utilisez camelCase (ex: dateAvis) ou snake_case (ex: date_avis).',
+      })
+    } else {
+      setFeedback({ type: 'success', message: 'Format valide (Appuyez sur Entrée ou +)' })
+    }
+  }
+
+  function handleRemove(keyToRemove: string): void {
+    onChange(value.filter((item) => item !== keyToRemove))
+  }
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap gap-1.5 min-h-[32px] items-center rounded border border-line bg-surface p-2">
+        {value.length === 0 ? (
+          <span className="text-[11px] text-ink-muted">Aucune variable requise.</span>
+        ) : (
+          value.map((key) => {
+            const isValid = isValidVariableKeyFormat(key)
+            return (
+              <span
+                key={key}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-mono transition-colors ${
+                  isValid
+                    ? 'border border-mfp-green/40 bg-mfp-green/10 text-mfp-green'
+                    : 'border border-mfp-red/50 bg-mfp-red/10 text-mfp-red'
+                }`}
+                title={isValid ? 'Clé valide' : 'Format invalide (doit être camelCase ou snake_case)'}
+              >
+                {!isValid && <AlertCircle className="h-3 w-3 shrink-0" />}
+                <span>{key}</span>
+                <button
+                  type="button"
+                  onClick={() => handleRemove(key)}
+                  className="rounded hover:bg-black/10 p-0.5 text-inherit"
+                  title={`Retirer ${key}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )
+          })
+        )}
+      </div>
+
+      {declaredVarsNotSelected.length > 0 && (
+        <select
+          value=""
+          onChange={(event) => {
+            if (event.target.value) {
+              handleAdd(event.target.value)
+            }
+          }}
+          className={SMALL_INPUT}
+          aria-label="Ajouter une variable déclarée"
+        >
+          <option value="">+ Ajouter depuis les variables du circuit…</option>
+          {declaredVarsNotSelected.map((variable) => (
+            <option key={variable.key} value={variable.key}>
+              {variable.key} ({variable.type})
+            </option>
+          ))}
+        </select>
+      )}
+
+      <div className="grid gap-1">
+        <div className="flex items-center gap-1.5">
+          <input
+            value={draft}
+            onChange={(event) => handleDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                handleAdd(draft)
+              }
+            }}
+            placeholder="Nouvelle variable (ex: avisTechnique, date_decision)"
+            className={`${SMALL_INPUT} font-mono flex-1`}
+          />
+          <button
+            type="button"
+            onClick={() => handleAdd(draft)}
+            disabled={!draft.trim() || !isValidVariableKeyFormat(draft.trim()) || value.includes(draft.trim())}
+            className={`${BUTTON} text-xs py-1 px-2.5 disabled:opacity-40`}
+            title="Ajouter la variable"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {feedback && (
+          <p
+            className={`text-[11px] ${
+              feedback.type === 'error' ? 'text-mfp-red' : 'text-mfp-green'
+            }`}
+          >
+            {feedback.message}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function StepInspector({
   step,
+  steps,
   variables,
   outgoing,
   onRename,
   onPatch,
   onDelete,
   onAddAction,
+  onAddReject,
   onSelectAction,
 }: {
   step: WorkflowStepModel
+  steps: WorkflowStepModel[]
   variables: WorkflowVariableModel[]
   outgoing: WorkflowTransitionModel[]
   onRename: (key: string) => void
   onPatch: (patch: Partial<WorkflowStepModel>) => void
   onDelete: () => void
   onAddAction: () => void
+  onAddReject: (target: string) => void
   onSelectAction: (action: string) => void
 }) {
   const actions = [...new Set(outgoing.map((transition) => transition.action))]
+  const [showRejectCreator, setShowRejectCreator] = useState(false)
+  const [rejectTarget, setRejectTarget] = useState('DEPOT_USAGER')
+
+  const otherSteps = steps.filter(
+    (s) => s.key !== step.key && !['DEPOT_USAGER', 'CLOTURE'].includes(s.key),
+  )
+
   return (
     <div className="grid gap-3 rounded-md border border-line bg-surface p-3">
       <div className="flex items-start justify-between gap-2">
@@ -750,31 +1192,25 @@ function StepInspector({
           <option value="END">END — clôture</option>
         </select>
       </Field>
+
       <Field
         label="Rôles responsables"
-        hint="Séparés par des virgules. Le rôle ADMIN est interdit."
+        hint="Sélectionnez un ou plusieurs rôles institutionnels autorisés."
       >
-        <input
-          value={step.owners.join(', ')}
-          list="workflow-roles"
-          placeholder="AGENT_TRAITEMENT"
-          onChange={(event) => onPatch({ owners: splitComma(event.target.value) })}
-          className={`${SMALL_INPUT} font-mono`}
+        <RoleMultiSelect
+          selected={step.owners}
+          onChange={(owners) => onPatch({ owners })}
         />
-        <datalist id="workflow-roles">
-          {DEV_ROLES.map((role) => (
-            <option key={role} value={role} />
-          ))}
-        </datalist>
       </Field>
+
       <Field
         label="Données requises à la validation"
-        hint="Clés de variables déclarées, séparées par des virgules."
+        hint="Variables obligatoires pour valider l'étape (format camelCase ou snake_case)."
       >
-        <input
-          value={step.requiredData.join(', ')}
-          onChange={(event) => onPatch({ requiredData: splitComma(event.target.value) })}
-          className={`${SMALL_INPUT} font-mono`}
+        <RequiredDataEditor
+          value={step.requiredData}
+          variables={variables}
+          onChange={(requiredData) => onPatch({ requiredData })}
         />
       </Field>
 
@@ -784,15 +1220,135 @@ function StepInspector({
         onChange={(scope) => onPatch({ scope })}
       />
 
+      <div className="grid gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 p-2.5">
+        <p className="text-xs font-semibold text-ink">Consultation documentaire (lecture seule)</p>
+        <label className="flex items-start gap-2 text-[11px] text-ink-muted"><input type="checkbox" checked disabled /> Visualiser la fiche de demande et les pièces du catalogue</label>
+        <label className="flex items-start gap-2 text-[11px] text-ink-muted"><input type="checkbox" checked disabled /> Prévisualiser le PDF généré ou le projet d’acte</label>
+        <label className="flex items-start gap-2 text-[11px] text-ink-muted"><input type="checkbox" checked disabled /> Consulter l’historique et les motifs d’avis</label>
+        <p className="text-[10px] text-ink-muted">Ces consultations sont disponibles dans la fiche dossier de l’agent à chaque étape et ne déclenchent aucune transition.</p>
+      </div>
+
       <div className="grid gap-2 border-t border-line pt-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
             Actions sortantes
           </span>
-          <button type="button" onClick={onAddAction} className={BUTTON}>
-            <Plus className="h-3.5 w-3.5" /> Action
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onAddAction}
+              className={BUTTON}
+              title="Ajouter une action standard (ex: VALIDER)"
+            >
+              <Plus className="h-3.5 w-3.5" /> Action
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRejectCreator((prev) => !prev)}
+              className={`${BUTTON} border-mfp-red/40 text-mfp-red hover:bg-mfp-red/5`}
+              title="Créer une action de rejet avec RECORD_REJECT"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Rejet
+            </button>
+          </div>
         </div>
+
+        {showRejectCreator && (
+          <div className="grid gap-2.5 rounded-md border border-mfp-red/30 bg-mfp-red/5 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-mfp-red flex items-center gap-1.5">
+                <RotateCcw className="h-3.5 w-3.5" /> Nouvelle action de REJET
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRejectCreator(false)}
+                className="text-ink-muted hover:text-ink"
+                title="Fermer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              Configure automatiquement l'action <span className="font-mono font-medium text-ink">REJET</span>, l'effet{' '}
+              <span className="font-mono font-semibold text-mfp-red">RECORD_REJECT</span>, la tonalité rouge et le motif obligatoire.
+            </p>
+
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-ink">Cible du rejet :</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget('DEPOT_USAGER')}
+                  className={`rounded border p-2 text-left text-xs transition-colors ${
+                    rejectTarget === 'DEPOT_USAGER'
+                      ? 'border-mfp-red bg-mfp-red/10 font-medium text-mfp-red ring-1 ring-mfp-red'
+                      : 'border-line bg-surface hover:bg-surface-muted text-ink'
+                  }`}
+                >
+                  <span className="font-mono font-bold block text-xs">DEPOT_USAGER</span>
+                  <span className="text-[10px] text-ink-muted leading-tight block mt-0.5">
+                    Retour à l'usager
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget('CLOTURE')}
+                  className={`rounded border p-2 text-left text-xs transition-colors ${
+                    rejectTarget === 'CLOTURE'
+                      ? 'border-mfp-red bg-mfp-red/10 font-medium text-mfp-red ring-1 ring-mfp-red'
+                      : 'border-line bg-surface hover:bg-surface-muted text-ink'
+                  }`}
+                >
+                  <span className="font-mono font-bold block text-xs">CLOTURE</span>
+                  <span className="text-[10px] text-ink-muted leading-tight block mt-0.5">
+                    Rejet définitif
+                  </span>
+                </button>
+              </div>
+
+              {otherSteps.length > 0 && (
+                <div className="mt-1">
+                  <span className="text-[10px] text-ink-muted">Ou sélectionner une autre étape cible :</span>
+                  <select
+                    value={['DEPOT_USAGER', 'CLOTURE'].includes(rejectTarget) ? '' : rejectTarget}
+                    onChange={(e) => {
+                      if (e.target.value) setRejectTarget(e.target.value)
+                    }}
+                    className={`${SMALL_INPUT} mt-0.5 w-full`}
+                  >
+                    <option value="">— Autre étape du circuit —</option>
+                    {otherSteps.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.key} — {s.name || s.type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1 border-t border-line/40">
+              <button
+                type="button"
+                onClick={() => setShowRejectCreator(false)}
+                className={BUTTON}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onAddReject(rejectTarget)
+                  setShowRejectCreator(false)
+                }}
+                className="flex items-center gap-1.5 rounded-md bg-mfp-red px-3 py-1.5 text-xs font-medium text-white hover:bg-mfp-red/90"
+              >
+                <Check className="h-3.5 w-3.5" /> Créer l'action REJET
+              </button>
+            </div>
+          </div>
+        )}
+
         {actions.length === 0 ? (
           <p className="text-xs text-ink-muted">
             Aucune action : cette étape ne peut pas avancer le dossier.
@@ -801,15 +1357,22 @@ function StepInspector({
           <div className="grid gap-1">
             {actions.map((action) => {
               const routes = outgoing.filter((transition) => transition.action === action)
+              const isRejectAction = action.toUpperCase().includes('REJET')
               return (
                 <button
                   key={action}
                   type="button"
                   onClick={() => onSelectAction(action)}
-                  className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1.5 text-left text-xs hover:border-mfp-green hover:bg-mfp-green/5"
+                  className={`flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-left text-xs transition-colors ${
+                    isRejectAction
+                      ? 'border-mfp-red/40 hover:border-mfp-red hover:bg-mfp-red/5'
+                      : 'border-line hover:border-mfp-green hover:bg-mfp-green/5'
+                  }`}
                 >
-                  <span className="font-mono text-ink">{action}</span>
-                  <span className="text-ink-muted">
+                  <span className={`font-mono font-medium ${isRejectAction ? 'text-mfp-red' : 'text-ink'}`}>
+                    {action}
+                  </span>
+                  <span className="text-ink-muted text-[11px]">
                     {routes.length} route{routes.length > 1 ? 's' : ''}
                   </span>
                 </button>
@@ -864,8 +1427,8 @@ function ScopeEditor({
           Périmètre de traitement
         </p>
         <p className="mt-0.5 text-[11px] text-ink-muted">
-          Configuration enregistrée avec le circuit. Le moteur ne l’applique pas encore
-          au filtrage des dossiers.
+          Le moteur utilise ce périmètre pour filtrer la bannette et vérifier le droit
+          d’agir sur le dossier.
         </p>
       </div>
       <div className="grid grid-cols-3 gap-1">
@@ -1034,6 +1597,8 @@ function TransitionInspector({
   onAddRoute,
   onDeleteGroup,
   onSelectStep,
+  onToggleReject,
+  onChooseRejectTarget,
 }: {
   source: string
   action: string
@@ -1046,6 +1611,8 @@ function TransitionInspector({
   onAddRoute: () => void
   onDeleteGroup: () => void
   onSelectStep: (key: string) => void
+  onToggleReject: (enabled: boolean) => void
+  onChooseRejectTarget: (index: number, shortcut: 'DEPOT_USAGER' | 'CLOTURE') => void
 }) {
   const first = routes[0]?.transition
   if (!first) {
@@ -1053,6 +1620,7 @@ function TransitionInspector({
   }
   const ui = first.ui
   const comment: TransitionComment = ui.comment ?? { required: false, choices: [] }
+  const rejectEnabled = routes.some((route) => route.transition.effects.some((effect) => effectType(effect) === 'RECORD_REJECT'))
 
   function setUi(patch: Partial<TransitionUi>): void {
     onSetUi({ ...ui, ...patch })
@@ -1089,11 +1657,39 @@ function TransitionInspector({
 
       <Field label="Action">
         <input
+          list={`transition-actions-${source}`}
           value={action}
           onChange={(event) => onRenameAction(event.target.value.toUpperCase())}
           className={`${SMALL_INPUT} font-mono`}
+          placeholder="VALIDER"
         />
+        <datalist id={`transition-actions-${source}`}>
+          {['VALIDER', 'TRANSMETTRE', 'REJETER'].map((suggestion) => <option key={suggestion} value={suggestion} />)}
+        </datalist>
       </Field>
+
+      <label className="flex items-center gap-2 rounded border border-mfp-red/30 bg-mfp-red/5 p-2 text-xs font-medium text-ink">
+        <input
+          type="checkbox"
+          checked={rejectEnabled}
+          onChange={(event) => onToggleReject(event.target.checked)}
+        />
+        C’est une action de rejet
+      </label>
+
+      {rejectEnabled && (
+        <div className="grid gap-1.5 rounded border border-mfp-red/30 bg-mfp-red/5 p-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-mfp-red flex items-center gap-1.5">
+              <RotateCcw className="h-3.5 w-3.5" /> Action de rejet
+            </span>
+            <span className="font-mono text-[10px] text-mfp-red font-semibold">RECORD_REJECT</span>
+          </div>
+          <p className="text-[11px] text-ink-muted">
+            L’effet est appliqué à toutes les routes, et <code>motif_rejet</code> est ajouté aux données requises de l’étape source.
+          </p>
+        </div>
+      )}
       <Field label="Libellé du bouton" hint="80 caractères maximum. Vide = action brute.">
         <input
           value={ui.label ?? ''}
@@ -1106,8 +1702,9 @@ function TransitionInspector({
       <div className="grid grid-cols-2 gap-2">
         <Field label="Tonalité">
           <select
-            value={ui.tone ?? ''}
+            value={rejectEnabled ? 'danger' : ui.tone ?? ''}
             onChange={(event) => setUi({ tone: event.target.value || undefined })}
+            disabled={rejectEnabled}
             className={SMALL_INPUT}
           >
             <option value="">Automatique</option>
@@ -1202,6 +1799,33 @@ function TransitionInspector({
                 ))}
               </select>
             </Field>
+            <div className="flex items-center gap-1.5 -mt-1">
+              <span className="text-[10px] text-ink-muted">Cible de rejet :</span>
+              <button
+                type="button"
+                onClick={() => onChooseRejectTarget(index, 'DEPOT_USAGER')}
+                title="Retour à l’usager pour régularisation"
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors ${
+                  transition.target === 'DEPOT_USAGER'
+                    ? 'border-mfp-red bg-mfp-red/10 text-mfp-red font-medium'
+                    : 'border-line hover:bg-surface-muted text-ink'
+                }`}
+              >
+                DEPOT_USAGER · Régularisation
+              </button>
+              <button
+                type="button"
+                onClick={() => onChooseRejectTarget(index, 'CLOTURE')}
+                title="Clôture du dossier en rejet définitif"
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors ${
+                  transition.target === 'CLOTURE'
+                    ? 'border-mfp-red bg-mfp-red/10 text-mfp-red font-medium'
+                    : 'border-line hover:bg-surface-muted text-ink'
+                }`}
+              >
+                CLOTURE · Rejet définitif
+              </button>
+            </div>
             <Field label="Condition (facultative)" hint="Expression SpEL évaluée avant la cible.">
               <input
                 value={transition.condition}
@@ -1220,6 +1844,35 @@ function TransitionInspector({
               />
               Pose le responsable du traitement (setsHandler)
             </label>
+            <div className="grid gap-1 rounded border border-line p-2">
+              <span className="text-[10px] font-semibold tracking-wide text-ink-muted uppercase">Effets de la transition</span>
+              <div className="grid gap-1 sm:grid-cols-2">
+                {WORKFLOW_EFFECTS.map((effectName) => {
+                  const checked = transition.effects.some((effect) => effectType(effect) === effectName)
+                  return <label key={effectName} className="flex items-center gap-2 text-[10px] text-ink">
+                    <input type="checkbox" checked={checked} onChange={(event) => {
+                      const effects = event.target.checked
+                        ? [...transition.effects, effectName === 'CREER_ENFANT' ? { type: effectName, params: { workflowKey: '', startStep: 'START' } } : effectName]
+                        : transition.effects.filter((effect) => effectType(effect) !== effectName)
+                      onUpdateRoute(index, { effects, ...(effectName === 'SET_HANDLER' ? { setsHandler: event.target.checked } : {}) })
+                    }} />
+                    {effectName}
+                  </label>
+                })}
+              </div>
+              {transition.effects.some((effect) => effectType(effect) === 'CREER_ENFANT') && <div className="grid grid-cols-2 gap-2"><Field label="Clé du workflow enfant">
+                <input value={String(effectParams(transition.effects.find((effect) => effectType(effect) === 'CREER_ENFANT')!).workflowKey ?? '')} onChange={(event) => {
+                  const effects = transition.effects.map((effect) => effectType(effect) === 'CREER_ENFANT' && typeof effect !== 'string' ? { type: effect.type, params: { ...effectParams(effect), workflowKey: event.target.value } } : effect)
+                  onUpdateRoute(index, { effects })
+                }} className={`${SMALL_INPUT} font-mono`} placeholder="PROJET_LETTRE" />
+              </Field><Field label="Étape de départ enfant">
+                <input value={String(effectParams(transition.effects.find((effect) => effectType(effect) === 'CREER_ENFANT')!).startStep ?? 'START')} onChange={(event) => {
+                  const effects = transition.effects.map((effect) => effectType(effect) === 'CREER_ENFANT' && typeof effect !== 'string' ? { type: effect.type, params: { ...effectParams(effect), startStep: event.target.value } } : effect)
+                  onUpdateRoute(index, { effects })
+                }} className={`${SMALL_INPUT} font-mono`} placeholder="START" />
+              </Field></div>}
+              <span className="text-[9px] text-ink-muted">Les paramètres existants restent préservés. Les effets de génération nécessitent un bloc document configuré.</span>
+            </div>
           </div>
         ))}
         <p className="text-[11px] text-ink-muted">
@@ -1239,6 +1892,9 @@ function CircuitSettings({
   onApply: (model: WorkflowModel) => void
 }) {
   const settings = model.settings
+  const document = model.document
+  const stamp = (document.stamp ?? {}) as Record<string, unknown>
+  const verification = (document.verification ?? {}) as Record<string, unknown>
 
   function patchSettings(patch: Partial<WorkflowModel['settings']>): void {
     onApply({ ...model, settings: { ...settings, ...patch } })
@@ -1576,6 +2232,32 @@ function CircuitSettings({
             />
           </div>
         ))}
+      </div>
+
+      <div className="grid gap-3 rounded border border-line p-3">
+        <div>
+          <p className="text-xs font-semibold text-ink">Document final & vérification</p>
+          <p className="mt-1 text-[10px] text-ink-muted">Ces options génèrent le bloc document du YAML v2, attaché au workflow.</p>
+        </div>
+        <Field label="Identifiant du modèle DOCX">
+          <input value={String(document.templateId ?? '')} onChange={(event) => onApply({ ...model, document: { ...document, templateId: event.target.value || undefined } })} className={`${SMALL_INPUT} font-mono`} placeholder="UUID du modèle importé" />
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Masque de numérotation">
+            <input value={String(document.numberPattern ?? '')} onChange={(event) => onApply({ ...model, document: { ...document, numberPattern: event.target.value || undefined } })} className={`${SMALL_INPUT} font-mono`} placeholder="ACTE-{YYYY}-{DIRECTION}-{SEQ:4}" />
+          </Field>
+          <Field label="Périmètre de numérotation">
+            <input value={String(document.numberScope ?? '')} onChange={(event) => onApply({ ...model, document: { ...document, numberScope: event.target.value || undefined } })} className={`${SMALL_INPUT} font-mono`} placeholder="DGFP" />
+          </Field>
+        </div>
+        <div className="grid gap-2 rounded border border-line p-2">
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={stamp.enabled === true} onChange={(event) => onApply({ ...model, document: { ...document, stamp: { ...stamp, enabled: event.target.checked } } })} />Activer le cachet</label>
+          {stamp.enabled === true && <div className="grid grid-cols-2 gap-2"><Field label="Clé image du cachet"><input value={String(stamp.imageKey ?? '')} onChange={(event) => onApply({ ...model, document: { ...document, stamp: { ...stamp, imageKey: event.target.value || undefined } } })} className={SMALL_INPUT} placeholder="tampon-ministeriel" /></Field><Field label="Position"><select value={String(stamp.position ?? 'bottom-right')} onChange={(event) => onApply({ ...model, document: { ...document, stamp: { ...stamp, position: event.target.value } } })} className={SMALL_INPUT}>{['top-left','top-right','bottom-left','bottom-right'].map((value) => <option key={value}>{value}</option>)}</select></Field><Field label="Étape de cachet"><select value={String(stamp.stepKey ?? '')} onChange={(event) => onApply({ ...model, document: { ...document, stamp: { ...stamp, stepKey: event.target.value || undefined } } })} className={SMALL_INPUT}><option value="">Étape END</option>{model.steps.map((step) => <option key={step.key} value={step.key}>{step.key}</option>)}</select></Field></div>}
+        </div>
+        <div className="grid gap-2 rounded border border-line p-2">
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={verification.enabled === true} onChange={(event) => onApply({ ...model, document: { ...document, verification: { ...verification, enabled: event.target.checked } } })} />Activer la vérification publique par QR code</label>
+          {verification.enabled === true && <Field label="Position du QR code"><select value={String(verification.position ?? 'bottom-right')} onChange={(event) => onApply({ ...model, document: { ...document, verification: { ...verification, position: event.target.value } } })} className={SMALL_INPUT}>{['top-left','top-right','bottom-left','bottom-right'].map((value) => <option key={value}>{value}</option>)}</select></Field>}
+        </div>
       </div>
     </div>
   )

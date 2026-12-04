@@ -1,6 +1,9 @@
 package sn.gouv.mfp.workflow.service.dto;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import com.fasterxml.jackson.annotation.JsonCreator;
 
 /**
  * Étape 5 — miroir Java de la configuration YAML d'un circuit.
@@ -15,6 +18,8 @@ public record WorkflowConfigDTO(
         /** Variables de dossier déclarées (bloc obligatoire, recette 1.5) : clés autorisées dans
          *  les conditions SpEL, type contrôlé et caractère obligatoire dès la création (MOT-10). */
         List<VariableConfigDTO> variables,
+        /** Configuration du document final rattachée au circuit (BF-30). */
+        DocumentConfigDTO document,
         List<StepConfigDTO> steps,
         List<TransitionConfigDTO> transitions) {
 
@@ -87,14 +92,78 @@ public record WorkflowConfigDTO(
             Boolean setsHandler,
             /** Présentation et comportement du bouton d'action (studio no-code) ; absent =
              *  valeurs par défaut dérivées du code d'action. */
-            UiConfigDTO ui) {
+            UiConfigDTO ui,
+            /** Liste ordonnée des effets déclarés sur la transition. */
+            List<EffectConfigDTO> effects) {
         public TransitionConfigDTO(String source, String action, String target, String condition) {
-            this(source, action, target, condition, null, null);
+            this(source, action, target, condition, null, null, null);
         }
 
         public TransitionConfigDTO(
                 String source, String action, String target, String condition, Boolean setsHandler) {
-            this(source, action, target, condition, setsHandler, null);
+            this(source, action, target, condition, setsHandler, null, null);
+        }
+
+        public TransitionConfigDTO(
+                String source, String action, String target, String condition, Boolean setsHandler, UiConfigDTO ui) {
+            this(source, action, target, condition, setsHandler, ui, null);
+        }
+    }
+
+    /**
+     * Configuration du document final généré à la clôture (BF-30).
+     */
+    public record DocumentConfigDTO(
+            String templateId,
+            String numberPattern,
+            String numberScope,
+            Map<String, Object> fieldMapping,
+            StampConfigDTO stamp,
+            VerificationConfigDTO verification) {
+    }
+
+    /**
+     * Configuration du cachet apposé sur le document final (BF-33).
+     */
+    public record StampConfigDTO(
+            Boolean enabled,
+            String imageKey,
+            String position,
+            String stepKey) {
+    }
+
+    /**
+     * Configuration de la vérification publique par QR code (Sprint 8).
+     */
+    public record VerificationConfigDTO(
+            Boolean enabled,
+            String position) {
+    }
+    public record EffectConfigDTO(String type, Map<String, Object> params) {
+        @JsonCreator
+        public static EffectConfigDTO fromObjectOrString(Object value) {
+            if (value instanceof String str) {
+                return new EffectConfigDTO(str.trim(), Map.of());
+            } else if (value instanceof Map<?, ?> map) {
+                String type = map.containsKey("type") ? String.valueOf(map.get("type")).trim() : null;
+                Map<String, Object> params = new HashMap<>();
+                // Style imbriqué : `params: { workflowKey: ... }` (documenté params.xxx).
+                if (map.get("params") instanceof Map<?, ?> nested) {
+                    nested.forEach((k, v) -> {
+                        if (k != null) {
+                            params.put(String.valueOf(k), v);
+                        }
+                    });
+                }
+                // Style plat : les clés hors `type`/`params` sont des paramètres directs.
+                map.forEach((k, v) -> {
+                    if (!"type".equals(k) && !"params".equals(k) && k != null) {
+                        params.put(String.valueOf(k), v);
+                    }
+                });
+                return new EffectConfigDTO(type, params);
+            }
+            throw new IllegalArgumentException("Format d'effet invalide : " + value);
         }
     }
 

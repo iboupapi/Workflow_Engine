@@ -21,8 +21,10 @@ import sn.gouv.mfp.workflow.domain.definition.WorkflowTransition;
 import sn.gouv.mfp.workflow.domain.execution.InstanceStatus;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowHistory;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowInstance;
+import sn.gouv.mfp.workflow.domain.request.RequestSubmission;
 import sn.gouv.mfp.workflow.exception.WorkflowForbiddenException;
 import sn.gouv.mfp.workflow.exception.WorkflowInstanceNotFoundException;
+import sn.gouv.mfp.workflow.repository.RequestSubmissionRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowHistoryRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowInstanceRepository;
 import sn.gouv.mfp.workflow.repository.WorkflowStepRepository;
@@ -63,6 +65,7 @@ public class WorkflowReadService {
     private final IdentityPolicy identityPolicy;
     private final ConditionEvaluatorService conditionEvaluator;
     private final StepScopeResolver scopeResolver;
+    private final RequestSubmissionRepository requestSubmissions;
 
     public WorkflowReadService(
             WorkflowInstanceRepository instances,
@@ -71,7 +74,8 @@ public class WorkflowReadService {
             WorkflowTransitionRepository transitions,
             IdentityPolicy identityPolicy,
             ConditionEvaluatorService conditionEvaluator,
-            StepScopeResolver scopeResolver) {
+            StepScopeResolver scopeResolver,
+            RequestSubmissionRepository requestSubmissions) {
         this.instances = instances;
         this.histories = histories;
         this.steps = steps;
@@ -79,6 +83,7 @@ public class WorkflowReadService {
         this.identityPolicy = identityPolicy;
         this.conditionEvaluator = conditionEvaluator;
         this.scopeResolver = scopeResolver;
+        this.requestSubmissions = requestSubmissions;
     }
 
     /** Règles d'une étape chargées une seule fois par définition (rôles + périmètre). */
@@ -144,7 +149,10 @@ public class WorkflowReadService {
             String actorId,
             String toActorId,
             java.time.Instant timestamp,
-            String comment) {
+            String comment,
+            String treatmentType,
+            String observation,
+            String rejectionReasonCode) {
 
         static HistoryResponse from(WorkflowHistory history) {
             return new HistoryResponse(
@@ -155,7 +163,10 @@ public class WorkflowReadService {
                     history.getActorId(),
                     history.getToActorId(),
                     history.getTimestamp(),
-                    history.getComment());
+                    history.getComment(),
+                    history.getTreatmentType(),
+                    history.getObservation(),
+                    history.getRejectionReasonCode());
         }
     }
 
@@ -178,15 +189,23 @@ public class WorkflowReadService {
 
     /** Dossier lisible par le demandeur, sinon 404. */
     public WorkflowInstance visibleOrThrow(UUID id, Viewer viewer) {
-        WorkflowInstance instance = instances
-                .findById(id)
-                .orElseThrow(() -> new WorkflowInstanceNotFoundException(
-                        "Aucun dossier pour l'id '" + id + "'"));
+        WorkflowInstance instance = resolveInstance(id);
         if (!canRead(instance, viewer)) {
             throw new WorkflowInstanceNotFoundException(
                     "Aucun dossier pour l'id '" + id + "'");
         }
         return instance;
+    }
+
+    private WorkflowInstance resolveInstance(UUID id) {
+        WorkflowInstance instance = instances.findById(id).orElse(null);
+        if (instance != null) {
+            return instance;
+        }
+        return requestSubmissions.findById(id)
+                .map(RequestSubmission::getInstance)
+                .orElseThrow(() -> new WorkflowInstanceNotFoundException(
+                        "Aucun dossier pour l'id '" + id + "'"));
     }
 
     /** Historique chronologique d'un dossier lisible. */
@@ -356,7 +375,8 @@ public class WorkflowReadService {
                 }
                 yield dedupe(own);
             }
-            case INBOX -> instances.findByStatus(InstanceStatus.ACTIVE).stream()
+            case INBOX -> instances.findByStatusIn(
+                    java.util.List.of(InstanceStatus.ACTIVE, InstanceStatus.EN_CIRCUIT)).stream()
                     .filter(instance -> isCurrentStepPooled(instance, viewer, rulesCache))
                     .sorted(BY_NEWEST)
                     .limit(MAX_SCAN)
@@ -415,7 +435,55 @@ public class WorkflowReadService {
         // Règle de lecture : rôle de l'étape courante (ou traversée en direct) dans le même
         // périmètre. Un dossier clos reste consultable par ceux qui l'ont traité : seule la
         // boîte collective (INBOX) est bornée aux dossiers ACTIVE.
-        return readableByRole(instance, viewer, rulesCache, includeTraversed);
+        if (readableByRole(instance, viewer, rulesCache, includeTraversed)) {
+            return true;
+        }
+        // Sprint 6 : visibilité parent <-> projet enfant. Celui qui lit le dossier parent
+        // lit le projet enfant, et réciproquement (un seul niveau de récursion).
+        return canReadLinked(instance, viewer, rulesCache, includeTraversed);
+    }
+
+    /** Lecture en cascade sur le lien parent-enfant (Sprint 6), bornée à un niveau. */
+    private boolean canReadLinked(
+            WorkflowInstance instance,
+            Viewer viewer,
+            Map<UUID, DefinitionRules> rulesCache,
+            boolean includeTraversed) {
+        // Vers le parent : lisible si le parent l'est (aucune requête supplémentaire —
+        // la relation est déjà chargée paresseusement).
+        WorkflowInstance parent = instance.getParentInstance();
+        if (parent != null && linkedAllows(parent, viewer, rulesCache, includeTraversed)) {
+            return true;
+        }
+        // Vers les enfants : uniquement en lecture directe (includeTraversed) pour ne pas
+        // introduire de requête par ligne dans les listes filtrées (recette 11.5).
+        if (includeTraversed) {
+            List<WorkflowInstance> children = instances.findByParentInstanceIdIn(
+                    java.util.List.of(instance.getId()));
+            for (WorkflowInstance child : children) {
+                if (linkedAllows(child, viewer, rulesCache, includeTraversed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Les mêmes primitives de lecture que {@code canRead}, sans réentrée sur le lien. */
+    private boolean linkedAllows(
+            WorkflowInstance linked,
+            Viewer viewer,
+            Map<UUID, DefinitionRules> rulesCache,
+            boolean includeTraversed) {
+        if (viewer.admin() || viewer.auditor()) {
+            return true;
+        }
+        if (viewer.userId() != null
+                && (identityPolicy.matches(viewer.userId(), linked.getInitiatorId())
+                        || identityPolicy.matches(viewer.userId(), linked.getAssigneeId()))) {
+            return true;
+        }
+        return readableByRole(linked, viewer, rulesCache, includeTraversed);
     }
 
     /** Dossier en boîte collective : étape courante dont un rôle du demandeur est responsable. */

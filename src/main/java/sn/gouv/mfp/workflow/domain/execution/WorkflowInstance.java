@@ -79,9 +79,26 @@ public class WorkflowInstance {
     @Column(name = "handler_step_key", length = 64)
     private String handlerStepKey;
 
+    /** Numéro de dossier officiel attribué lors du dépôt (Sprint 7). */
+    @Column(name = "dossier_number", length = 64)
+    private String dossierNumber;
+
+    /** Date d'échéance calculée du dossier à partir du délai de traitement (Sprint 7). */
+    @Column(name = "due_date")
+    private Instant dueDate;
+
     /** Horodatage UTC de création, pour le tri stable de la recherche. */
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
+
+    /**
+     * Dossier dont ce dossier est le projet enfant (effet {@code CREER_ENFANT}, Sprint 6).
+     * Null pour un dossier ordinaire. L'index unique partiel garanti qu'un parent ne
+     * possède qu'un seul enfant.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "parent_instance_id")
+    private WorkflowInstance parentInstance;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)

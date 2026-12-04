@@ -49,6 +49,7 @@ class ImportFingerprintTest {
                 null,
                 null,
                 List.of(new WorkflowConfigDTO.VariableConfigDTO("circuit", null, null)),
+                null,
                 steps,
                 List.of(transition));
     }

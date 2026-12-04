@@ -1,8 +1,10 @@
 package sn.gouv.mfp.workflow.service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -10,6 +12,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import sn.gouv.mfp.workflow.domain.execution.WorkflowInstance;
+import sn.gouv.mfp.workflow.domain.request.RequiredDocument;
+import sn.gouv.mfp.workflow.domain.request.RequestAttachment;
 import sn.gouv.mfp.workflow.domain.request.RequestSubmission;
 import sn.gouv.mfp.workflow.domain.request.RequestSubmissionStatus;
 import sn.gouv.mfp.workflow.domain.request.RequestType;
@@ -20,30 +24,19 @@ import sn.gouv.mfp.workflow.exception.WorkflowConflictException;
 import sn.gouv.mfp.workflow.exception.WorkflowForbiddenException;
 import sn.gouv.mfp.workflow.exception.WorkflowNotFoundException;
 import sn.gouv.mfp.workflow.exception.WorkflowValidationException;
+import sn.gouv.mfp.workflow.repository.RequestAttachmentRepository;
 import sn.gouv.mfp.workflow.repository.RequestSubmissionRepository;
 import sn.gouv.mfp.workflow.repository.RequestTypeRepository;
 import sn.gouv.mfp.workflow.repository.RequestTypeVersionRepository;
+import sn.gouv.mfp.workflow.repository.RequiredDocumentRepository;
+import sn.gouv.mfp.workflow.repository.WorkflowStepRepository;
+import sn.gouv.mfp.workflow.repository.WorkflowTransitionRepository;
+import sn.gouv.mfp.workflow.domain.definition.WorkflowStep;
+import sn.gouv.mfp.workflow.domain.definition.WorkflowTransition;
+import sn.gouv.mfp.workflow.service.document.DocumentNumberGenerator;
 
 /**
  * REQ-01 / REQ-03 — soumission des demandes des usagers.
- * <p>
- * Le type de demande publié porte une version en vigueur : c'est elle qui fournit le
- * formulaire servi à l'usager ({@link #activeForm}), le schéma de validation (FRM-03), la
- * liaison champs → variables (REQ-02) et le circuit instancié.
- * <p>
- * Parcours d'une demande :
- * <ol>
- *   <li>{@link #saveDraft} enregistre une saisie incomplète, sans dossier : elle est
- *       reprenable et modifiable par son auteur ;</li>
- *   <li>{@link #submit} (saisie directe) ou {@link #submitDraft} valide la saisie : un
- *       écart au schéma refuse la soumission (400) <strong>sans rien persister</strong> ;</li>
- *   <li>la soumission valide crée le dossier sur l'étape de départ du circuit, alimenté par
- *       les seules variables issues de la liaison (REQ-02), puis fige la saisie
- *       ({@link RequestSubmissionStatus#SUBMITTED}) avec son dossier et son horodatage.</li>
- * </ol>
- * Le demandeur est toujours l'identité certifiée portée par le jeton (SEC-03) ; la
- * soumission ne fixe aucun périmètre organisationnel : le dossier est visible des rôles
- * habilités du circuit, pas d'une direction particulière.
  */
 @Service
 public class RequestSubmissionService {
@@ -57,6 +50,11 @@ public class RequestSubmissionService {
     private final RequestFieldMappingService fieldMapping;
     private final WorkflowExecutionService executionService;
     private final RequestRevisionService revisions;
+    private final RequiredDocumentRepository requiredDocuments;
+    private final RequestAttachmentRepository attachmentRepository;
+    private final DocumentNumberGenerator documentNumberGenerator;
+    private final WorkflowStepRepository stepsRepository;
+    private final WorkflowTransitionRepository transitionsRepository;
 
     public RequestSubmissionService(
             RequestTypeRepository requestTypes,
@@ -65,7 +63,12 @@ public class RequestSubmissionService {
             FormSchemaValidationService schemaValidation,
             RequestFieldMappingService fieldMapping,
             WorkflowExecutionService executionService,
-            RequestRevisionService revisions) {
+            RequestRevisionService revisions,
+            RequiredDocumentRepository requiredDocuments,
+            RequestAttachmentRepository attachmentRepository,
+            DocumentNumberGenerator documentNumberGenerator,
+            WorkflowStepRepository stepsRepository,
+            WorkflowTransitionRepository transitionsRepository) {
         this.requestTypes = requestTypes;
         this.versions = versions;
         this.submissions = submissions;
@@ -73,43 +76,68 @@ public class RequestSubmissionService {
         this.fieldMapping = fieldMapping;
         this.executionService = executionService;
         this.revisions = revisions;
+        this.requiredDocuments = requiredDocuments;
+        this.attachmentRepository = attachmentRepository;
+        this.documentNumberGenerator = documentNumberGenerator;
+        this.stepsRepository = stepsRepository;
+        this.transitionsRepository = transitionsRepository;
     }
 
-    /** Catalogue proposé à l'usager : types de demande publiés, triés par libellé (REQ-01). */
+    /** Catalogue proposé à l'usager : types de demande publiés, triés par libellé (REQ-01 / Sprint 7). */
     @Transactional(readOnly = true)
     public List<TypeView> publishedTypes() {
-        return requestTypes.findByStatusOrderByLabelAsc(RequestTypeStatus.PUBLISHED).stream()
-                .map(type -> new TypeView(type.getId(), type.getKey(), type.getLabel(), type.getCategory()))
+        return publishedTypes(null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TypeView> publishedTypes(String app, String service) {
+        List<RequestType> types;
+        if (app != null && !app.isBlank() && service != null && !service.isBlank()) {
+            types = requestTypes.findByStatusAndOwnerAppAndServiceCode(RequestTypeStatus.PUBLISHED, app.trim(), service.trim());
+        } else if (app != null && !app.isBlank()) {
+            types = requestTypes.findByStatusAndOwnerApp(RequestTypeStatus.PUBLISHED, app.trim());
+        } else if (service != null && !service.isBlank()) {
+            types = requestTypes.findByStatusAndServiceCode(RequestTypeStatus.PUBLISHED, service.trim());
+        } else {
+            types = requestTypes.findByStatusOrderByLabelAsc(RequestTypeStatus.PUBLISHED);
+        }
+        return types.stream()
+                .map(type -> new TypeView(
+                        type.getId(),
+                        type.getKey(),
+                        type.getLabel(),
+                        type.getCategoryEntity() != null ? type.getCategoryEntity().getLabel() : type.getCategory(),
+                        type.getProcessingDelayDays(),
+                        type.getAssignedServiceId(),
+                        type.getNotes()))
                 .toList();
     }
 
     /**
-     * Formulaire de la version publiée en vigueur d'un type de demande.
-     *
-     * @throws WorkflowNotFoundException type inconnu, non publié, ou sans version publiée
+     * Formulaire de la version publiée en vigueur d'un type de demande, incluant les pièces requises (Sprint 7).
      */
     @Transactional(readOnly = true)
     public FormView activeForm(String typeKey) {
         RequestTypeVersion version = activeVersion(typeKey);
         RequestType type = version.getRequestType();
+        List<RequiredDocumentView> reqDocs = requiredDocuments.findByRequestTypeVersionId(version.getId()).stream()
+                .map(d -> new RequiredDocumentView(
+                        d.getCode(),
+                        d.getLabel(),
+                        d.isRequired(),
+                        d.getMimeTypes(),
+                        d.getMaxSizeBytes()))
+                .toList();
+
         return new FormView(
                 type.getKey(),
                 type.getLabel(),
                 version.getVersion(),
                 version.getFormSchema().getJsonSchema(),
-                version.getFormSchema().getUiSchema());
+                version.getFormSchema().getUiSchema(),
+                reqDocs);
     }
 
-    /**
-     * Enregistre un brouillon : la saisie n'est <strong>pas</strong> validée contre le schéma
-     * (un brouillon est incomplet par nature) et aucun dossier n'est créé.
-     * <p>
-     * Un demandeur n'a <strong>qu'un</strong> brouillon par version de type de demande :
-     * un nouvel enregistrement met à jour le brouillon en cours au lieu d'en créer un
-     * second, ce qui permet de reprendre une saisie et de la compléter (les pièces jointes
-     * déjà déposées restent rattachées à la même saisie). Un brouillon déjà soumis n'est
-     * plus modifiable : un nouvel enregistrement repart alors d'une saisie vierge.
-     */
     @Transactional
     public SubmissionView saveDraft(String typeKey, Map<String, Object> formData, String author) {
         RequestTypeVersion version = activeVersion(typeKey);
@@ -130,7 +158,6 @@ public class RequestSubmissionService {
         return view(draft);
     }
 
-    /** Brouillons d'un demandeur, du plus récent au plus ancien. */
     @Transactional(readOnly = true)
     public List<SubmissionView> drafts(String author) {
         return submissions
@@ -140,13 +167,6 @@ public class RequestSubmissionService {
                 .toList();
     }
 
-    /**
-     * Brouillon complet, pour reprendre la saisie là où elle s'est arrêtée.
-     *
-     * @throws WorkflowNotFoundException  brouillon inconnu
-     * @throws WorkflowForbiddenException brouillon d'un autre demandeur
-     * @throws WorkflowConflictException  la saisie a déjà été soumise
-     */
     @Transactional(readOnly = true)
     public DraftView draft(UUID draftId, String author) {
         RequestSubmission draft = readableDraft(draftId, author);
@@ -159,17 +179,19 @@ public class RequestSubmissionService {
                 draft.getCreatedAt());
     }
 
-    /**
-     * Soumet directement une saisie : validation du formulaire, liaison des variables,
-     * création du dossier, enregistrement de la demande soumise.
-     *
-     * @throws WorkflowNotFoundException      type de demande non disponible
-     * @throws FormSchemaValidationException  saisie non conforme au formulaire publié
-     */
     @Transactional
     public SubmissionView submit(String typeKey, Map<String, Object> formData, String author) {
         RequestTypeVersion version = activeVersion(typeKey);
         Map<String, Object> data = copy(formData);
+
+        // Validation du schéma en premier (sans persister)
+        List<String> violations =
+                schemaValidation.validateAndCollect(version.getFormSchema(), data);
+        if (!violations.isEmpty()) {
+            throw new FormSchemaValidationException(
+                    "Les données de la demande ne respectent pas le formulaire publié.", violations);
+        }
+
         WorkflowInstance instance = startInstance(version, data, author);
 
         RequestSubmission submission = new RequestSubmission();
@@ -180,25 +202,28 @@ public class RequestSubmissionService {
         submission.setSubmittedAt(Instant.now());
         submission.setStatus(RequestSubmissionStatus.SUBMITTED);
         submission = submissions.save(submission);
+
+        validateRequiredDocuments(version, submission.getId());
+
         revisions.recordInitial(submission);
 
-        log.info("Demande {} soumise par '{}' sur '{}' v{} (dossier {})",
-                submission.getId(), author, typeKey, version.getVersion(), instance.getId());
+        log.info("Demande {} soumise par '{}' sur '{}' v{} (dossier {}, num {})",
+                submission.getId(), author, typeKey, version.getVersion(), instance.getId(), instance.getDossierNumber());
         return view(submission);
     }
 
-    /**
-     * Soumet un brouillon existant : il devient la demande définitive, rattachée au dossier
-     * créé. Seul son auteur peut le soumettre, et une seule fois.
-     *
-     * @throws WorkflowNotFoundException     brouillon inconnu
-     * @throws WorkflowForbiddenException    brouillon d'un autre demandeur
-     * @throws WorkflowConflictException     brouillon déjà soumis
-     * @throws FormSchemaValidationException saisie non conforme au formulaire publié
-     */
     @Transactional
     public SubmissionView submitDraft(UUID draftId, String author) {
         RequestSubmission draft = readableDraft(draftId, author);
+        
+        List<String> violations =
+                schemaValidation.validateAndCollect(draft.getRequestTypeVersion().getFormSchema(), draft.getFormData());
+        if (!violations.isEmpty()) {
+            throw new FormSchemaValidationException(
+                    "Les données de la demande ne respectent pas le formulaire publié.", violations);
+        }
+
+        validateRequiredDocuments(draft.getRequestTypeVersion(), draft.getId());
 
         WorkflowInstance instance = startInstance(draft.getRequestTypeVersion(), draft.getFormData(), author);
         draft.setInstance(instance);
@@ -207,11 +232,33 @@ public class RequestSubmissionService {
         submissions.save(draft);
         revisions.recordInitial(draft);
 
-        log.info("Brouillon {} soumis par '{}' (dossier {})", draft.getId(), author, instance.getId());
+        log.info("Brouillon {} soumis par '{}' (dossier {}, num {})",
+                draft.getId(), author, instance.getId(), instance.getDossierNumber());
         return view(draft);
     }
 
-    /** Brouillon lisible par {@code author} : existant, encore brouillon et à lui. */
+    private void validateRequiredDocuments(RequestTypeVersion version, UUID submissionId) {
+        List<RequiredDocument> requiredDocs = requiredDocuments.findByRequestTypeVersionId(version.getId());
+        if (requiredDocs.isEmpty()) {
+            return;
+        }
+        List<RequestAttachment> attachments = attachmentRepository.findBySubmissionIdOrderByCreatedAtAsc(submissionId);
+        List<String> missing = new ArrayList<>();
+        for (RequiredDocument doc : requiredDocs) {
+            if (doc.isRequired()) {
+                boolean found = attachments.stream()
+                        .anyMatch(a -> doc.getCode().equalsIgnoreCase(a.getFieldPath())
+                                    || (a.getFilename() != null && a.getFilename().toLowerCase(Locale.ROOT).contains(doc.getCode().toLowerCase(Locale.ROOT))));
+                if (!found) {
+                    missing.add("Pièce justificative obligatoire manquante : " + doc.getLabel() + " (" + doc.getCode() + ")");
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new FormSchemaValidationException("Validation des pièces justificatives requises échouée.", missing);
+        }
+    }
+
     private RequestSubmission readableDraft(UUID draftId, String author) {
         RequestSubmission draft = submissions
                 .findById(draftId)
@@ -228,26 +275,54 @@ public class RequestSubmissionService {
         return draft;
     }
 
-    /**
-     * Valide la saisie (FRM-03), en dérive les variables de décision (REQ-02) et instancie
-     * le circuit de la version publiée.
-     * <p>
-     * Limite assumée : le circuit est démarré par sa clé sur la dernière version déployée
-     * (le moteur n'instancie jamais une version antérieure d'un circuit) ; la version du
-     * type de demande, elle, est bien celle de la saisie.
-     */
     private WorkflowInstance startInstance(
             RequestTypeVersion version, Map<String, Object> formData, String author) {
-        List<String> violations =
-                schemaValidation.validateAndCollect(version.getFormSchema(), formData);
-        if (!violations.isEmpty()) {
-            throw new FormSchemaValidationException(
-                    "Les données de la demande ne respectent pas le formulaire publié.", violations);
-        }
         Map<String, Object> variables =
                 fieldMapping.toWorkflowVariables(version.getFieldMapping(), formData);
-        return executionService.startWorkflow(
-                version.getDefinition().getKey(), author, variables, null);
+        RequestType type = version.getRequestType();
+
+        WorkflowInstance instance = executionService.startWorkflow(
+                version.getDefinition().getKey(),
+                author,
+                variables,
+                null,
+                type.getDirection(),
+                type.getBureau());
+
+        // Sprint 7 : Numérotation automatique du dossier au dépôt
+        String scope = type.getDirection() != null ? type.getDirection() : "GENERAL";
+        String pattern = version.getDocumentNumberPattern() != null ? version.getDocumentNumberPattern() : DocumentNumberGenerator.DEFAULT_PATTERN;
+        String dossierNumber = documentNumberGenerator.next(scope, type.getBureau(), java.time.Year.now(), pattern);
+        instance.setDossierNumber(dossierNumber);
+
+        // Sprint 7 : Calcul de la date d'échéance à partir du délai de traitement
+        if (type.getProcessingDelayDays() != null && type.getProcessingDelayDays() > 0) {
+            Instant dueDate = Instant.now().plus(java.time.Duration.ofDays(type.getProcessingDelayDays()));
+            instance.setDueDate(dueDate);
+        }
+
+        // Franchissement automatique de l'étape START vers la première étape de traitement (TASK)
+        try {
+            var startStep = stepsRepository.findByDefinitionIdAndStepKey(
+                    instance.getDefinition().getId(), instance.getCurrentStepKey());
+            if (startStep.isPresent()) {
+                var outgoing = transitionsRepository.findBySourceStepId(startStep.get().getId());
+                if (!outgoing.isEmpty()) {
+                    var transition = outgoing.get(0);
+                    instance = executionService.executeTransition(
+                            instance.getId(),
+                            transition.getAction(),
+                            author,
+                            null,
+                            null
+                    );
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Auto-transition depuis l'étape START impossible pour le dossier {} : {}", instance.getId(), e.getMessage());
+        }
+
+        return instance;
     }
 
     private RequestTypeVersion activeVersion(String typeKey) {
@@ -269,6 +344,8 @@ public class RequestSubmissionService {
                 version.getVersion(),
                 submission.getStatus(),
                 submission.getInstance() != null ? submission.getInstance().getId() : null,
+                submission.getInstance() != null ? submission.getInstance().getDossierNumber() : null,
+                submission.getInstance() != null ? submission.getInstance().getDueDate() : null,
                 submission.getCreatedAt(),
                 submission.getSubmittedAt());
     }
@@ -277,17 +354,45 @@ public class RequestSubmissionService {
         return formData == null ? new LinkedHashMap<>() : new LinkedHashMap<>(formData);
     }
 
-    /** Type de demande proposé à l'usager (catalogue, REQ-01). */
-    public record TypeView(UUID id, String key, String label, String category) {
+    /** Type de demande proposé à l'usager (catalogue, REQ-01 / Sprint 7). */
+    public record TypeView(
+            UUID id,
+            String key,
+            String label,
+            String category,
+            Integer processingDelayDays,
+            String assignedServiceId,
+            String notes) {
+        public TypeView(UUID id, String key, String label, String category) {
+            this(id, key, label, category, null, null, null);
+        }
     }
 
-    /** Formulaire servi à l'usager : schéma de validation et présentation. */
+    /** Formulaire servi à l'usager : schéma de validation, présentation et pièces requises (Sprint 7). */
     public record FormView(
             String typeKey,
             String label,
             int version,
             Map<String, Object> schema,
-            Map<String, Object> uiSchema) {
+            Map<String, Object> uiSchema,
+            List<RequiredDocumentView> requiredDocuments) {
+        public FormView(
+                String typeKey,
+                String label,
+                int version,
+                Map<String, Object> schema,
+                Map<String, Object> uiSchema) {
+            this(typeKey, label, version, schema, uiSchema, List.of());
+        }
+    }
+
+    /** Pièce requise dans le formulaire (Sprint 7). */
+    public record RequiredDocumentView(
+            String code,
+            String label,
+            boolean required,
+            String mimeTypes,
+            Long maxSizeBytes) {
     }
 
     /** Demande telle que suivie par le demandeur (brouillon ou soumission). */
@@ -297,8 +402,20 @@ public class RequestSubmissionService {
             int version,
             RequestSubmissionStatus status,
             UUID instanceId,
+            String dossierNumber,
+            Instant dueDate,
             Instant createdAt,
             Instant submittedAt) {
+        public SubmissionView(
+                UUID id,
+                String typeKey,
+                int version,
+                RequestSubmissionStatus status,
+                UUID instanceId,
+                Instant createdAt,
+                Instant submittedAt) {
+            this(id, typeKey, version, status, instanceId, null, null, createdAt, submittedAt);
+        }
     }
 
     /** Brouillon complet : la saisie enregistrée, pour la reprendre dans le formulaire. */

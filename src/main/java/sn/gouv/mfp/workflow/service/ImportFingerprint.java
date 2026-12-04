@@ -142,6 +142,31 @@ public final class ImportFingerprint {
                             .sorted()
                             .toList();
             model.put("variables", variables);
+
+            Map<String, Object> document = new TreeMap<>();
+            if (config.document() != null) {
+                var doc = config.document();
+                if (doc.templateId() != null) document.put("templateId", doc.templateId());
+                if (doc.numberPattern() != null) document.put("numberPattern", doc.numberPattern());
+                if (doc.numberScope() != null) document.put("numberScope", doc.numberScope());
+                if (doc.fieldMapping() != null) document.put("fieldMapping", new TreeMap<>(doc.fieldMapping()));
+                if (doc.stamp() != null) {
+                    Map<String, Object> stamp = new TreeMap<>();
+                    if (doc.stamp().enabled() != null) stamp.put("enabled", doc.stamp().enabled());
+                    if (doc.stamp().imageKey() != null) stamp.put("imageKey", doc.stamp().imageKey());
+                    if (doc.stamp().position() != null) stamp.put("position", doc.stamp().position());
+                    if (doc.stamp().stepKey() != null) stamp.put("stepKey", doc.stamp().stepKey());
+                    document.put("stamp", stamp);
+                }
+                if (doc.verification() != null) {
+                    Map<String, Object> verification = new TreeMap<>();
+                    if (doc.verification().enabled() != null) verification.put("enabled", doc.verification().enabled());
+                    if (doc.verification().position() != null) verification.put("position", doc.verification().position());
+                    document.put("verification", verification);
+                }
+            }
+            model.put("document", document);
+
             String json = JSON.writeValueAsString(model);
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(

@@ -21,7 +21,7 @@ const TONE_BUTTON: Record<string, string> = {
 }
 
 /** Detail d'un dossier : etat, variables, actions configurées, revisions et historique. */
-export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubject?: string | null }) {
+export function InstanceDetail({ id, viewerSubject, readOnly = false, simulatedRole }: { id: string; viewerSubject?: string | null; readOnly?: boolean; simulatedRole?: string | null }) {
   const instance = useInstance(id)
   const actions = useActions(id)
   const history = useHistory(id)
@@ -83,7 +83,10 @@ export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubjec
       return
     }
     setConfirming(null)
-    run(confirming.action, undefined, motif)
+    const variables = confirming.requiredData.includes('motif_rejet')
+      ? { motif_rejet: motif }
+      : undefined
+    run(confirming.action, variables, motif)
   }
 
   function confirmImputation(): void {
@@ -165,7 +168,7 @@ export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubjec
         </div>
       )}
 
-      <div className="mt-4 border-t border-line pt-4">
+      {!readOnly && <div className="mt-4 border-t border-line pt-4">
         <h3 className="mb-2 text-xs font-semibold tracking-wide text-ink-muted uppercase">
           Actions possibles
         </h3>
@@ -192,14 +195,14 @@ export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubjec
           {actions.data && actions.data.length === 0 && (
             <p className="text-sm text-ink-muted">
               {instance.data && instance.data.status === 'ACTIVE'
-                ? 'Aucune action pour vos rôles à cette étape.'
+                ? `Aucune action disponible pour le rôle simulé actuel (${simulatedRole || 'inconnu'}) à cette étape.`
                 : 'Dossier terminé : aucune action.'}
             </p>
           )}
         </div>
         <ErrorNote error={transition.error} />
         {notice != null && <p className="mt-2 text-xs text-mfp-orange">{notice}</p>}
-      </div>
+      </div>}
 
       <div className="mt-4 border-t border-line pt-4">
         <h3 className="mb-2 text-xs font-semibold tracking-wide text-ink-muted uppercase">
@@ -224,7 +227,7 @@ export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubjec
         </ol>
       </div>
 
-      {confirming != null && (
+      {!readOnly && confirming != null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div
             role="dialog"
@@ -302,7 +305,7 @@ export function InstanceDetail({ id, viewerSubject }: { id: string; viewerSubjec
         </div>
       )}
 
-      {imputing != null && (
+      {!readOnly && imputing != null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div
             role="dialog"

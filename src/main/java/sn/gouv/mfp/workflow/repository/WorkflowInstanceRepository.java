@@ -18,9 +18,27 @@ public interface WorkflowInstanceRepository extends JpaRepository<WorkflowInstan
 
     List<WorkflowInstance> findByStatus(InstanceStatus status);
 
+    /**
+     * Dossiers dont le statut appartient à la liste (Sprint 6) : la boîte collective
+     * doit contenir les projets enfants en circuit ({@code EN_CIRCUIT}) au même titre
+     * que les dossiers {@code ACTIVE}.
+     */
+    List<WorkflowInstance> findByStatusIn(Collection<InstanceStatus> statuses);
+
+    long countByStatusIn(Collection<InstanceStatus> statuses);
+
     List<WorkflowInstance> findByInitiatorId(String initiatorId);
 
     List<WorkflowInstance> findByAssigneeId(String assigneeId);
+
+    /**
+     * Projet enfant rattaché à un dossier parent (Sprint 6, BF-20).
+     * L'index unique partiel {@code uk_workflow_instance_one_child} garantit au plus un résultat.
+     */
+    Optional<WorkflowInstance> findByParentInstanceId(UUID parentInstanceId);
+
+    /** Enfants directs d'un dossier (projection legere pour la visibilite). */
+    List<WorkflowInstance> findByParentInstanceIdIn(Collection<UUID> parentInstanceIds);
 
     /**
      * Nombre de dossiers ACTIVE de l'initiateur pour une définition donnée.

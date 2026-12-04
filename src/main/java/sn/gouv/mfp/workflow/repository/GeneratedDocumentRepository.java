@@ -12,4 +12,7 @@ public interface GeneratedDocumentRepository extends JpaRepository<GeneratedDocu
     Optional<GeneratedDocument> findByInstanceId(UUID instanceId);
 
     List<GeneratedDocument> findByInstanceIdOrderByCreatedAtDesc(UUID instanceId);
+
+    /** Document par code de vérification (Sprint 8). */
+    Optional<GeneratedDocument> findByCodeVerification(String codeVerification);
 }

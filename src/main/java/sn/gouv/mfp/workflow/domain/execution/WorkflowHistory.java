@@ -61,4 +61,19 @@ public class WorkflowHistory {
     /** Motif, obligatoire en cas de rejet. */
     @Column(columnDefinition = "TEXT")
     private String comment;
+
+    /**
+     * Type de traitement (Sprint 5) : REJET, COMMISSION ou LETTRE.
+     * Null pour les transitions ordinaires (VALIDER, IMPUTER, etc.).
+     */
+    @Column(name = "treatment_type", length = 16)
+    private String treatmentType;
+
+    /** Observation rédigée par l'agent lors d'un traitement (rejet, commission, lettre). */
+    @Column(columnDefinition = "TEXT")
+    private String observation;
+
+    /** Code du motif de rejet sélectionné dans la table motifs_rejet (null si motif libre). */
+    @Column(name = "rejection_reason_code", length = 64)
+    private String rejectionReasonCode;
 }

@@ -108,7 +108,9 @@ export function RequestsView({
 
       <Panel title="Mes brouillons">
         {!authenticated ? (
-          <p className="text-sm text-ink-muted">Choisissez un jeton pour voir vos brouillons.</p>
+            <p className="text-sm text-ink-muted">
+              Authentifiez-vous pour voir vos brouillons.
+            </p>
         ) : (
           <>
             {drafts.isLoading && <p className="text-sm text-ink-muted">Chargement…</p>}

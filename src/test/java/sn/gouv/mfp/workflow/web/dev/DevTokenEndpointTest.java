@@ -1,8 +1,10 @@
 package sn.gouv.mfp.workflow.web.dev;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -23,7 +26,15 @@ import org.springframework.test.web.servlet.MockMvc;
  * Le profil {@code dev} charge {@code application-dev.yml} (émetteur HMAC) ; le secret vient
  * de {@code TEST_ISSUER_SECRET} — jamais en dur dans un fichier.
  */
-@SpringBootTest(properties = "TEST_ISSUER_SECRET=jeton-test-local-32-octets-min!!")
+@SpringBootTest(properties = {
+    "TEST_ISSUER_SECRET=jeton-test-local-32-octets-min!!",
+    "auth.admin.subjects=test:admin",
+    "auth.admin.allowed-issuers=test",
+    "admin.login.username=admin",
+    "admin.login.password=Admin123!",
+    "admin.login.issuer-name=test",
+    "admin.login.subject=admin"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles({"dev", "migrate"})
 class DevTokenEndpointTest {
@@ -84,6 +95,40 @@ class DevTokenEndpointTest {
     }
 
     @Test
+    void adminConsoleRequiresAdminIdentityAndKeepsAdminAccess() throws Exception {
+        String login = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin\",\"password\":\"Admin123!\"}"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String adminToken = objectMapper.readTree(login).get("token").asText();
+
+        mockMvc.perform(get("/api/admin/workflows")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/admin/request-types")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        String citizen = mockMvc.perform(get("/api/dev/tokens/CITOYEN"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String citizenToken = objectMapper.readTree(citizen).get("token").asText();
+        mockMvc.perform(get("/api/admin/workflows")
+                        .header("Authorization", "Bearer " + citizenToken)
+                        .header("X-Simulated-Role", "ADMIN"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/request-types")
+                        .header("Authorization", "Bearer " + citizenToken)
+                        .header("X-Simulated-Role", "ADMIN"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void issuedToken_withUnknownRole_shouldBeRefused() throws Exception {
         mockMvc.perform(get("/api/dev/tokens/INCONNU")).andExpect(status().isBadRequest());
     }
@@ -95,5 +140,15 @@ class DevTokenEndpointTest {
                         .header("Access-Control-Request-Method", "GET"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+    }
+
+    @Test
+    void cors_shouldAllowAdminMetadataPatch() throws Exception {
+        mockMvc.perform(options("/api/admin/request-types/00000000-0000-0000-0000-000000000000")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "PATCH"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
+                .andExpect(header().string("Access-Control-Allow-Methods", containsString("PATCH")));
     }
 }

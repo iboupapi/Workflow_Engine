@@ -1,4 +1,4 @@
-﻿import type { DefinitionView } from '../../../api/types'
+import type { DefinitionView } from '../../../api/types'
 
 /** Nature d'une étape, miroir de l'énumération du moteur. */
 export type WorkflowStepType = 'START' | 'TASK' | 'END'
@@ -43,8 +43,22 @@ export interface WorkflowTransitionModel {
   target: string
   condition: string
   setsHandler: boolean
+  effects: WorkflowEffect[]
   ui: TransitionUi
 }
+
+export type WorkflowEffect = string | { type: string; params?: Record<string, unknown>; [key: string]: unknown }
+
+export const WORKFLOW_EFFECTS = [
+  'ASSIGN_NUMBER',
+  'GENERATE_DOCUMENT',
+  'SET_HANDLER',
+  'RECORD_REJECT',
+  'RECORD_COMMISSION',
+  'CREER_ENFANT',
+  'CLOTURE_PARENT',
+  'FAIL_EFFECT',
+] as const
 
 export interface WorkflowVariableModel {
   key: string
@@ -77,6 +91,7 @@ export interface WorkflowModel {
   key: string
   name: string
   settings: WorkflowSettingsModel
+  document: Record<string, unknown>
   entryPoints: WorkflowEntryPointModel[]
   variables: WorkflowVariableModel[]
   steps: WorkflowStepModel[]
@@ -86,6 +101,34 @@ export interface WorkflowModel {
 export interface WorkflowValidation {
   errors: string[]
   warnings: string[]
+}
+
+export const INSTITUTIONAL_ROLES = [
+  'CITOYEN',
+  'AGENT_TRAITEMENT',
+  'CHEF_BUREAU',
+  'DIRECTEUR',
+  'NUMEROTEUR',
+  'DGFP',
+] as const
+
+export type InstitutionalRole = (typeof INSTITUTIONAL_ROLES)[number]
+
+export const INSTITUTIONAL_ROLE_LABELS: Record<string, string> = {
+  CITOYEN: 'Citoyen / Usager',
+  AGENT_TRAITEMENT: 'Agent de traitement',
+  CHEF_BUREAU: 'Chef de bureau',
+  DIRECTEUR: 'Directeur',
+  NUMEROTEUR: 'Numéroteur',
+  DGFP: 'Direction Générale (DGFP)',
+}
+
+export function isValidVariableKeyFormat(key: string): boolean {
+  const trimmed = key.trim()
+  if (!trimmed) return false
+  const isSnakeCase = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(trimmed)
+  const isCamelCase = /^[a-z][a-zA-Z0-9]*$/.test(trimmed)
+  return isSnakeCase || isCamelCase
 }
 
 export const VIRTUAL_TARGETS = [
@@ -202,6 +245,7 @@ export function fromDefinition(view: DefinitionView): WorkflowModel {
   return {
     key: view.key,
     name: view.name ?? '',
+    document: view.document ?? {},
     settings: {
       maxActiveInstancesPerInitiator: numberOrUndefined(
         settings.maxActiveInstancesPerInitiator,
@@ -235,6 +279,7 @@ export function fromDefinition(view: DefinitionView): WorkflowModel {
       target: transition.target,
       condition: transition.condition ?? '',
       setsHandler: transition.setsHandler,
+      effects: (transition.effects ?? []) as WorkflowEffect[],
       ui: readUi(transition.ui),
     })),
   }
@@ -245,6 +290,7 @@ export function emptyWorkflowModel(): WorkflowModel {
   return {
     key: '',
     name: '',
+    document: {},
     settings: { activeInstanceLimits: [], extra: {} },
     entryPoints: [{ role: 'CITOYEN', startStepKey: 'DEPOT_USAGER', condition: '' }],
     variables: [],
@@ -281,6 +327,7 @@ export function emptyWorkflowModel(): WorkflowModel {
         target: 'INSTRUCTION',
         condition: '',
         setsHandler: false,
+        effects: [],
         ui: {},
       },
       {
@@ -289,6 +336,7 @@ export function emptyWorkflowModel(): WorkflowModel {
         target: 'CLOTURE',
         condition: '',
         setsHandler: false,
+        effects: [],
         ui: {},
       },
     ],
@@ -393,6 +441,10 @@ export function compileWorkflow(model: WorkflowModel): string {
   lines.push(`  name: ${scalar(model.name.trim())}`)
   lines.push('  version: 1')
 
+  if (Object.keys(model.document).length > 0) {
+    lines.push(`document: ${inline(model.document)}`)
+  }
+
   const settings = model.settings
   const hasSettings =
     settings.maxActiveInstancesPerInitiator !== undefined ||
@@ -490,6 +542,23 @@ export function compileWorkflow(model: WorkflowModel): string {
       if (transition.setsHandler) {
         lines.push('    setsHandler: true')
       }
+      if (transition.effects.length > 0) {
+        lines.push('    effects:')
+        for (const effect of transition.effects) {
+          if (typeof effect === 'string') {
+            lines.push(`      - ${scalar(effect)}`)
+          } else {
+            lines.push(`      - type: ${scalar(effect.type)}`)
+            const params = effect.params ?? Object.fromEntries(Object.entries(effect).filter(([key]) => key !== 'type'))
+            if (Object.keys(params).length > 0) {
+              lines.push('        params:')
+              for (const [key, value] of Object.entries(params)) {
+                lines.push(`          ${key}: ${inline(value)}`)
+              }
+            }
+          }
+        }
+      }
       emitUi(lines, '    ', transition.ui)
     }
   }
@@ -527,9 +596,15 @@ export function validateWorkflow(model: WorkflowModel): WorkflowValidation {
       warnings.push(`L'étape ${key} n'a aucun rôle responsable : elle sera invisible.`)
     }
     for (const data of step.requiredData) {
-      if (data.trim() && !variables.has(data.trim())) {
+      const trimmed = data.trim()
+      if (trimmed && !isValidVariableKeyFormat(trimmed)) {
+        errors.push(
+          `L'étape ${key} exige la donnée '${trimmed}', dont le format n'est ni en snake_case ni en camelCase.`,
+        )
+      }
+      if (trimmed && !variables.has(trimmed)) {
         warnings.push(
-          `L'étape ${key} exige la donnée '${data.trim()}', absente des variables déclarées.`,
+          `L'étape ${key} exige la donnée '${trimmed}', absente des variables déclarées.`,
         )
       }
     }

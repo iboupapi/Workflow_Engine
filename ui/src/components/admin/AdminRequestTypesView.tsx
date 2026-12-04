@@ -5,25 +5,25 @@ import type { AdminRequestTypeView } from '../../api/types'
 import { ApiError } from '../../api/client'
 import { requestTypeLabel, requestTypeTone } from '../../lib/status'
 import { Badge, ErrorNote, Panel } from '../ui'
-import { EserviceEditor } from './EserviceEditor'
+import { RequestTypeStudio } from './RequestTypeStudio'
 
 type Selection = { mode: 'list' } | { mode: 'new' } | { mode: 'edit'; typeId: string }
 
 /**
- * Espace d'administration : catalogue des E-Services (tous statuts) et editeur.
+ * Espace d'administration : catalogue des types de demande (tous statuts) et Studio unique.
  *
  * Cet ecran ne se contente pas d'afficher les jetons de test : c'est le serveur qui decide
  * qui administre, en comparant le SUJET du jeton a la liste des administrateurs nommes
  * (`auth.admin.subjects`). Un role ne suffit donc pas, et un refus doit etre dit tel quel
  * plutot que masque derriere un bouton inoperant.
  */
-export function AdminEservicesView() {
+export function AdminRequestTypesView() {
   const types = useAdminRequestTypes()
   const [selection, setSelection] = useState<Selection>({ mode: 'list' })
 
   if (selection.mode === 'new') {
     return (
-      <EserviceEditor
+      <RequestTypeStudio
         typeId={null}
         onClose={() => setSelection({ mode: 'list' })}
         onPublished={() => undefined}
@@ -33,7 +33,7 @@ export function AdminEservicesView() {
 
   if (selection.mode === 'edit') {
     return (
-      <EserviceEditor
+      <RequestTypeStudio
         typeId={selection.typeId}
         onClose={() => setSelection({ mode: 'list' })}
         onPublished={() => undefined}
@@ -50,14 +50,14 @@ export function AdminEservicesView() {
   return (
     <div className="grid gap-6">
       <Panel
-        title="E-Services"
+        title="Types de demande"
         actions={
           <button
             type="button"
             onClick={() => setSelection({ mode: 'new' })}
             className="flex items-center gap-1.5 rounded-md bg-mfp-green px-3 py-1.5 text-xs font-medium text-white hover:bg-mfp-green/90"
           >
-            <Plus className="h-3.5 w-3.5" /> Nouvel E-Service
+            <Plus className="h-3.5 w-3.5" /> Nouveau type
           </button>
         }
       >
@@ -68,7 +68,7 @@ export function AdminEservicesView() {
             <div className="flex items-start gap-2 rounded-md border border-mfp-red bg-mfp-red/10 px-3 py-2 text-sm text-mfp-red">
               <Ban className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
-                Le jeton courant n’administre pas : l’administration est réservée aux sujets
+                La session courante n’administre pas : l’administration est réservée aux sujets
                 déclarés côté serveur (<span className="font-mono">auth.admin.subjects</span>).
                 Un rôle ne suffit pas à ouvrir cet espace.
               </p>
@@ -87,8 +87,8 @@ export function AdminEservicesView() {
 
             {data.length === 0 && (
               <p className="text-sm text-ink-muted">
-                Aucun type de demande au référentiel. « Nouvel E-Service » en crée un premier,
-                qui n’apparaîtra chez les usagers qu’une fois publié.
+                Aucun type de demande au référentiel. « Nouveau type » en crée un premier, qui
+                n’apparaîtra chez les usagers qu’une fois publié.
               </p>
             )}
 
@@ -120,28 +120,36 @@ export function AdminEservicesView() {
         )}
       </Panel>
 
-      <Panel title="Publier un E-Service">
+      <Panel title="Parcours de publication">
         <ol className="grid gap-2 text-sm text-ink">
           <li className="flex gap-2">
             <FileCog className="mt-0.5 h-4 w-4 shrink-0 text-mfp-green" />
             <span>
-              <strong>Métadonnées</strong> : la clé du type de demande (identité stable, utilisée
-              dans les URL) et le libellé présenté à l’usager.
+              <strong>Métadonnées & périmètre</strong> : la clé du type (identité stable, utilisée
+              dans les URL), le libellé présenté à l’usager et la direction/bureau émetteurs.
             </span>
           </li>
           <li className="flex gap-2">
             <FileCog className="mt-0.5 h-4 w-4 shrink-0 text-mfp-green" />
             <span>
-              <strong>Circuit</strong> : le circuit qui traitera les demandes, et la liaison
-              éventuelle entre les champs du formulaire et ses variables déclarées.
+              <strong>Form Studio</strong> : les champs du formulaire et leur aperçu réel, avec la
+              correspondance vers les variables du circuit.
             </span>
           </li>
           <li className="flex gap-2">
             <FileCog className="mt-0.5 h-4 w-4 shrink-0 text-mfp-green" />
             <span>
-              <strong>Formulaire</strong> : le JSON Schema des champs, avec l’aperçu du rendu réel.
-              Publier crée une version : une correction passe par une nouvelle publication, les
-              dossiers ouverts restant interprétés avec la version qui les a vus naître.
+              <strong>Workflow Studio</strong> : le circuit qui traitera les demandes, créé ou
+              modifié visuellement sans écrire de YAML.
+            </span>
+          </li>
+          <li className="flex gap-2">
+            <FileCog className="mt-0.5 h-4 w-4 shrink-0 text-mfp-green" />
+            <span>
+              <strong>Document Studio</strong> : le modèle Word du document final, ses placeholders
+              et le format du numéro officiel. Publier crée une version immuable : une correction
+              passe par une nouvelle publication, les dossiers ouverts restant interprétés avec la
+              version qui les a vus naître.
             </span>
           </li>
         </ol>

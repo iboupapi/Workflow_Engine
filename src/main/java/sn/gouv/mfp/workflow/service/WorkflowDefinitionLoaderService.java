@@ -41,11 +41,15 @@ import sn.gouv.mfp.workflow.repository.WorkflowTransitionRepository;
 import sn.gouv.mfp.workflow.service.dto.DefinitionImport;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.ActiveInstanceLimitConfigDTO;
+import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.DocumentConfigDTO;
+import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.EffectConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.EntryPointConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.SettingsConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.StepConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.TransitionConfigDTO;
 import sn.gouv.mfp.workflow.service.dto.WorkflowConfigDTO.VariableConfigDTO;
+import sn.gouv.mfp.workflow.service.effect.WorkflowEffectRegistry;
+import java.util.Locale;
 
 /**
  * Chargeur de configuration YAML : rend le moteur pilotable par la configuration,
@@ -74,6 +78,7 @@ public class WorkflowDefinitionLoaderService {
     private final WorkflowStepRepository steps;
     private final WorkflowTransitionRepository transitions;
     private final WorkflowImportAuditRepository audits;
+    private final WorkflowEffectRegistry effectRegistry;
     private final ObjectMapper yamlMapper;
     private final TransactionTemplate writeTransaction;
     private final ConcurrentMap<String, Object> importLocks = new ConcurrentHashMap<>();
@@ -83,12 +88,14 @@ public class WorkflowDefinitionLoaderService {
             WorkflowStepRepository steps,
             WorkflowTransitionRepository transitions,
             WorkflowImportAuditRepository audits,
+            WorkflowEffectRegistry effectRegistry,
             @Qualifier("yamlObjectMapper") ObjectMapper yamlMapper,
             PlatformTransactionManager transactionManager) {
         this.definitions = definitions;
         this.steps = steps;
         this.transitions = transitions;
         this.audits = audits;
+        this.effectRegistry = effectRegistry;
         this.yamlMapper = yamlMapper;
         this.writeTransaction = new TransactionTemplate(transactionManager);
     }
@@ -179,6 +186,7 @@ public class WorkflowDefinitionLoaderService {
                 .map(VariableDeclaration::key)
                 .collect(Collectors.toSet());
         definition.setVariableDeclarations(declarations);
+        definition.setDocumentConfig(toDocumentConfigMap(config.document()));
         definition.setEntryPoints(toEntryPoints(config.entryPoints(), declaredVars));
         definition = definitions.save(definition);
 
@@ -206,7 +214,33 @@ public class WorkflowDefinitionLoaderService {
             transition.setAction(transDto.action());
             transition.setTargetStepKey(transDto.target());
             transition.setConditionExpression(canonicalConditions.get(transDto));
-            transition.setSetsHandler(Boolean.TRUE.equals(transDto.setsHandler()));
+
+            boolean setsHandler = Boolean.TRUE.equals(transDto.setsHandler());
+            List<Map<String, Object>> effectMaps = new ArrayList<>();
+            boolean hasSetHandlerEffect = hasSetHandlerEffect(transDto);
+            if (transDto.effects() != null) {
+                for (var effectDto : transDto.effects()) {
+                    Map<String, Object> map = new HashMap<>();
+                    String type = effectDto.type().trim().toUpperCase(Locale.ROOT);
+                    map.put("type", type);
+                    if (effectDto.params() != null && !effectDto.params().isEmpty()) {
+                        map.put("params", effectDto.params());
+                    }
+                    effectMaps.add(map);
+                }
+            }
+            if (setsHandler && !hasSetHandlerEffect) {
+                Map<String, Object> map = new HashMap<>();
+                map.put("type", "SET_HANDLER");
+                effectMaps.add(0, map);
+                hasSetHandlerEffect = true;
+            }
+            if (hasSetHandlerEffect) {
+                setsHandler = true;
+            }
+
+            transition.setSetsHandler(setsHandler);
+            transition.setEffects(effectMaps.isEmpty() ? null : effectMaps);
             transition.setUiConfig(TransitionUiConfig.persisted(transDto.ui()));
             transitions.save(transition);
             transitionCount++;
@@ -215,6 +249,14 @@ public class WorkflowDefinitionLoaderService {
         log.info("Définition '{}' importée en v{} : {} étapes, {} transitions.",
                 definition.getKey(), definition.getVersion(), savedSteps.size(), transitionCount);
         return definition;
+    }
+
+    private boolean hasSetHandlerEffect(TransitionConfigDTO transition) {
+        if (transition.effects() == null) {
+            return false;
+        }
+        return transition.effects().stream()
+                .anyMatch(e -> e != null && "SET_HANDLER".equalsIgnoreCase(e.type()));
     }
 
     private Optional<WorkflowDefinition> latestVersion(String key) {
@@ -388,8 +430,22 @@ public class WorkflowDefinitionLoaderService {
             if (WorkflowExecutionService.HANDLER_TARGET.equals(transition.target())) {
                 usesHandlerTarget = true;
             }
-            if (Boolean.TRUE.equals(transition.setsHandler())) {
+            if (Boolean.TRUE.equals(transition.setsHandler())
+                    || hasSetHandlerEffect(transition)) {
                 hasSetsHandlerTransition = true;
+            }
+            if (transition.effects() != null) {
+                for (var effectDto : transition.effects()) {
+                    if (effectDto == null || effectDto.type() == null || effectDto.type().isBlank()) {
+                        throw new WorkflowValidationException("YAML invalide : effet sans type (transition "
+                                + transition.source() + " -" + transition.action() + "-> " + transition.target() + ").");
+                    }
+                    if (!effectRegistry.isSupported(effectDto.type())) {
+                        throw new WorkflowValidationException("YAML invalide : type d'effet inconnu '"
+                                + effectDto.type() + "' (transition " + transition.source()
+                                + " -" + transition.action() + "-> " + transition.target() + ").");
+                    }
+                }
             }
             if (transition.condition() != null && !transition.condition().isBlank()) {
                 canonicalConditions.put(
@@ -478,6 +534,52 @@ public class WorkflowDefinitionLoaderService {
                         + "un même bouton doit avoir une seule présentation.");
             }
         }
+    }
+
+    private Map<String, Object> toDocumentConfigMap(DocumentConfigDTO doc) {
+        if (doc == null) {
+            return null;
+        }
+        Map<String, Object> map = new HashMap<>();
+        if (doc.templateId() != null && !doc.templateId().isBlank()) {
+            map.put("templateId", doc.templateId().trim());
+        }
+        if (doc.numberPattern() != null && !doc.numberPattern().isBlank()) {
+            map.put("numberPattern", doc.numberPattern().trim());
+        }
+        if (doc.numberScope() != null && !doc.numberScope().isBlank()) {
+            map.put("numberScope", doc.numberScope().trim());
+        }
+        if (doc.fieldMapping() != null && !doc.fieldMapping().isEmpty()) {
+            map.put("fieldMapping", doc.fieldMapping());
+        }
+        if (doc.stamp() != null) {
+            Map<String, Object> stampMap = new HashMap<>();
+            if (doc.stamp().enabled() != null) {
+                stampMap.put("enabled", doc.stamp().enabled());
+            }
+            if (doc.stamp().imageKey() != null) {
+                stampMap.put("imageKey", doc.stamp().imageKey());
+            }
+            if (doc.stamp().position() != null) {
+                stampMap.put("position", doc.stamp().position());
+            }
+            if (doc.stamp().stepKey() != null) {
+                stampMap.put("stepKey", doc.stamp().stepKey());
+            }
+            map.put("stamp", stampMap);
+        }
+        if (doc.verification() != null) {
+            Map<String, Object> verificationMap = new HashMap<>();
+            if (doc.verification().enabled() != null) {
+                verificationMap.put("enabled", doc.verification().enabled());
+            }
+            if (doc.verification().position() != null) {
+                verificationMap.put("position", doc.verification().position());
+            }
+            map.put("verification", verificationMap);
+        }
+        return map;
     }
 
     private Map<String, Object> toSettingsMap(SettingsConfigDTO settings) {

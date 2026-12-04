@@ -9,9 +9,10 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 
 /**
  * Chaîne de sécurité de l'API : refus par défaut (cahier de recette, retour de relecture).
@@ -32,6 +33,7 @@ public class SecurityConfig {
     SecurityFilterChain filterChain(
             HttpSecurity http,
             AdminRateLimitFilter adminRateLimitFilter,
+            DevSimulatedRoleFilter devSimulatedRoleFilter,
             AuthenticationManagerResolver<HttpServletRequest> jwtAuthenticationManagerResolver)
             throws Exception {
         BearerTokenAuthenticationEntryPoint entryPoint =
@@ -49,11 +51,17 @@ public class SecurityConfig {
                                 "/v3/api-docs/**",
                                 "/actuator/health")
                         .permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/auth/login")
+                        .permitAll()
                         // Outils de développement (profil dev uniquement) : l'endpoint de
                         // génération de jetons doit être atteignable SANS jeton, sinon il ne
                         // sert à rien. Le contrôleur n'existe pas hors profil dev : en
                         // production, ces chemins ne trouvent aucun handler (404).
                         .requestMatchers("/api/dev/**")
+                        .permitAll()
+                        // Vérification publique par QR code (Sprint 8) : endpoint public
+                        // en lecture seule, sans authentification, sans données personnelles.
+                        .requestMatchers("/api/public/verify/**")
                         .permitAll()
                         // Le dispatch d'erreur interne doit rester joignable, sinon toute
                         // erreur métier (400/404/409) serait masquée en 403.
@@ -68,7 +76,8 @@ public class SecurityConfig {
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .authenticationManagerResolver(jwtAuthenticationManagerResolver)
                         .authenticationEntryPoint(entryPoint))
-                .addFilterBefore(adminRateLimitFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(adminRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(devSimulatedRoleFilter, BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 

@@ -41,11 +41,14 @@ class WorkflowReadServiceSearchQueryTest {
     private final WorkflowStepRepository steps = Mockito.mock(WorkflowStepRepository.class);
     private final WorkflowTransitionRepository transitions =
             Mockito.mock(WorkflowTransitionRepository.class);
+    private final sn.gouv.mfp.workflow.repository.RequestSubmissionRepository requestSubmissions =
+            Mockito.mock(sn.gouv.mfp.workflow.repository.RequestSubmissionRepository.class);
     private final WorkflowReadService readService =
             new WorkflowReadService(instances, histories, steps, transitions,
                     new IdentityPolicy(new sn.gouv.mfp.workflow.web.security.IdentityProperties(null)),
                     new ConditionEvaluatorService(),
-                    new StepScopeResolver(new ConditionEvaluatorService()));
+                    new StepScopeResolver(new ConditionEvaluatorService()),
+                    requestSubmissions);
 
     @Test
     void search_loadsOwnersOnceAndNoHistory_perCandidate() {
@@ -61,7 +64,9 @@ class WorkflowReadServiceSearchQueryTest {
         for (int i = 0; i < 3; i++) {
             actives.add(activeInstance(definition, "S1", "initiateur-" + i));
         }
-        when(instances.findByStatus(InstanceStatus.ACTIVE)).thenReturn(actives);
+        // La boîte collective (INBOX) couvre les dossiers actifs ET les projets en circuit.
+        when(instances.findByStatusIn(
+                List.of(InstanceStatus.ACTIVE, InstanceStatus.EN_CIRCUIT))).thenReturn(actives);
 
         Page<WorkflowInstance> page = readService.search(
                 new Viewer("agent-r1", Set.of("AGENT_BUREAU"), false),

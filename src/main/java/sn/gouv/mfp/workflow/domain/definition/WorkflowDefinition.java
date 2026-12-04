@@ -85,6 +85,14 @@ public class WorkflowDefinition {
     @Column(name = "variable_declarations", columnDefinition = "jsonb")
     private List<VariableDeclaration> variableDeclarations = new ArrayList<>();
 
+    /**
+     * Configuration du document final rattachée au circuit (BF-30), persistée en JSONB.
+     */
+    @Type(JsonType.class)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "document_config", columnDefinition = "jsonb")
+    private Map<String, Object> documentConfig;
+
     @OneToMany(mappedBy = "definition")
     private List<WorkflowStep> steps = new ArrayList<>();
 }

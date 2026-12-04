@@ -1,0 +1,245 @@
+# ==============================================================================
+# GIRAFE v2 - Circuit de Validation des Actes Administratifs (CIBLE SPRINT 1)
+# Changements par rapport à v1 :
+# - Bloc document: ajouté (rattachement au circuit au lieu du type de demande)
+# - Bloc effects: ajouté sur transitions (numérotation automatique au NUMEROTEUR)
+# - Variable numeroOfficiel: retirée de requiredDataOnValidate (génération automatique)
+# ==============================================================================
+definition:
+  key: "GIRAFE_ACTES"
+  name: "Circuit de Validation des Actes Administratifs"
+  version: 2
+
+settings:
+  activeInstanceLimits:
+    - role: "AGENT_BUREAU"
+      maxPerType: 1
+  resumeStrategyDefault: "FROM_START"
+
+entryPoints:
+  - role: "AGENT_BUREAU"
+    startStepKey: "AGENT_BUREAU"
+  - role: "CHEF_BUREAU"
+    startStepKey: "CHEF_BUREAU"
+  - role: "CHEF_DIVISION"
+    startStepKey: "CHEF_DIVISION"
+
+variables:
+  - key: "circuit"
+    type: "string"
+    required: true
+  - key: "natureActe"
+    type: "string"
+  # numeroOfficiel retiré : sera généré automatiquement par effet ASSIGN_NUMBER
+
+steps:
+  - key: "AGENT_BUREAU"
+    name: "Initiation - Agent de Bureau"
+    type: "START"
+    requiredDataOnValidate:
+      - "circuit"
+    owners:
+      - "AGENT_BUREAU"
+
+  - key: "CHEF_BUREAU"
+    name: "Niveau 2 - Chef de Bureau"
+    type: "TASK"
+    requiredDataOnValidate:
+      - "circuit"
+    owners:
+      - "CHEF_BUREAU"
+
+  - key: "CHEF_DIVISION"
+    name: "Niveau 3 - Chef de Division"
+    type: "TASK"
+    requiredDataOnValidate:
+      - "circuit"
+    owners:
+      - "CHEF_DIVISION"
+
+  - key: "S_VISA"
+    name: "Niveau 4 - Division S-Visa (Audit & Contrôle)"
+    type: "TASK"
+    owners:
+      - "S_VISA"
+
+  - key: "DPR"
+    name: "Direction des Pensions et Retraite"
+    type: "TASK"
+    owners:
+      - "DPR"
+
+  - key: "DS"
+    name: "Direction de la Solde"
+    type: "TASK"
+    owners:
+      - "DS"
+
+  - key: "DPB"
+    name: "Direction de la Programmation Budgétaire / Budget"
+    type: "TASK"
+    owners:
+      - "DPB"
+
+  - key: "DGFP"
+    name: "Direction de la Fonction Publique"
+    type: "TASK"
+    owners:
+      - "DGFP"
+
+  - key: "SG_CABINET"
+    name: "Niveau 10 - Secrétariat Général / Direction de Cabinet"
+    type: "TASK"
+    owners:
+      - "SG_CABINET"
+
+  - key: "MINISTRE"
+    name: "Niveau 11 - Monsieur le Ministre"
+    type: "TASK"
+    owners:
+      - "MINISTRE"
+
+  - key: "SGG"
+    name: "Niveau 12 - Secrétariat Général du Gouvernement"
+    type: "TASK"
+    owners:
+      - "SGG"
+
+  - key: "NUMEROTEUR"
+    name: "Niveau 13 - Le Numéroteur"
+    type: "TASK"
+    # Plus de requiredDataOnValidate : numeroOfficiel généré automatiquement
+    owners:
+      - "NUMEROTEUR"
+
+  - key: "OFFICIEL_VALIDE"
+    name: "Acte Clôturé et Numéroté"
+    type: "END"
+
+# Configuration du document final (BF-30)
+document:
+  templateId: null  # À remplacer par l'UUID du modèle DOCX déposé
+  numberPattern: "ACTE-{YYYY}-{DIRECTION}-{SEQ:4}"
+  numberScope: "DGFP"
+  fieldMapping:
+    numero: "system:number"
+    date: "system:date"
+    natureActe: "form:natureActe"
+    demandeur: "system:initiator"
+  stamp:
+    enabled: true
+    imageKey: "stamp-test.png"
+    position: "bottom-right"
+    stepKey: "SGG"
+  verification:
+    enabled: true
+    position: "bottom-left"
+
+transitions:
+  # --- Parcours Initial ---
+  - source: "AGENT_BUREAU"
+    action: "VALIDER"
+    target: "CHEF_BUREAU"
+
+  - source: "CHEF_BUREAU"
+    action: "VALIDER"
+    target: "CHEF_DIVISION"
+
+  - source: "CHEF_DIVISION"
+    action: "VALIDER"
+    target: "S_VISA"
+
+  # --- AIGUILLAGE DU S-VISA ---
+  - source: "S_VISA"
+    action: "VALIDER"
+    target: "DGFP"
+    condition: "#variables['circuit'] == 'COURT'"
+
+  - source: "S_VISA"
+    action: "VALIDER"
+    target: "DPR"
+    condition: "#variables['circuit'] == 'PLUS_LONG'"
+
+  - source: "S_VISA"
+    action: "VALIDER"
+    target: "DS"
+    condition: "#variables['circuit'] == 'LONG'"
+
+  # --- Chaînage des Visas Financiers ---
+  - source: "DPR"
+    action: "VALIDER"
+    target: "DS"
+
+  - source: "DS"
+    action: "VALIDER"
+    target: "DPB"
+
+  - source: "DPB"
+    action: "VALIDER"
+    target: "DGFP"
+
+  # --- Fin Commune (Post-DGFP) ---
+  - source: "DGFP"
+    action: "VALIDER"
+    target: "SG_CABINET"
+
+  - source: "SG_CABINET"
+    action: "VALIDER"
+    target: "MINISTRE"
+
+  - source: "MINISTRE"
+    action: "VALIDER"
+    target: "SGG"
+
+  - source: "SGG"
+    action: "VALIDER"
+    target: "NUMEROTEUR"
+
+  # --- Numérotation et génération document (BF-28, BF-29) ---
+  - source: "NUMEROTEUR"
+    action: "VALIDER"
+    target: "OFFICIEL_VALIDE"
+    effects:
+      - ASSIGN_NUMBER      # BF-28 : numérotation automatique
+      - GENERATE_DOCUMENT # BF-29 : génération PDF avec numéro et cachet
+
+  # --- RÈGLES DE REJET ---
+  - source: "S_VISA"
+    action: "REJETER"
+    target: "CHEF_DIVISION"
+
+  - source: "CHEF_BUREAU"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "CHEF_DIVISION"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "DPR"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "DS"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "DPB"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "DGFP"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "SG_CABINET"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "MINISTRE"
+    action: "REJETER"
+    target: "INITIATEUR"
+
+  - source: "SGG"
+    action: "REJETER"
+    target: "INITIATEUR"
